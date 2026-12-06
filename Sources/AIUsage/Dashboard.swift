@@ -135,6 +135,12 @@ private struct ProviderCard: View {
                     }
                 }
                 status
+                if let snapshot, reading?.stale == false {
+                    Text("Updated \(snapshot.updated.formatted(.dateTime.hour().minute().second()))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help(snapshot.updated.formatted(date: .abbreviated, time: .standard))
+                }
             } else {
                 Label("Disabled", systemImage: "pause.circle")
                     .font(.caption).foregroundStyle(.secondary)
@@ -183,7 +189,9 @@ private struct ProviderCard: View {
                     .font(.caption.weight(.medium))
                 Spacer(minLength: 4)
                 if let window {
-                    Text((window.percent(remaining: remaining) / 100).formatted(.percent.precision(.fractionLength(0...1))))
+                    let decimalPlaces = provider == .gemini ? 2 : 1
+                    Text((window.percent(remaining: remaining) / 100)
+                        .formatted(.percent.precision(.fractionLength(0...decimalPlaces))))
                         .font(.subheadline.weight(.semibold)).monospacedDigit()
                 } else {
                     Text("Unavailable").font(.caption).foregroundStyle(.secondary)
