@@ -17,7 +17,7 @@ public struct CodexBar: UsageProviding {
             "/Applications/CodexBar.app/Contents/MacOS",
             fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/CodexBar.app/Contents/MacOS").path,
         ]
-        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/CodexBarCLI")
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/CodexBar/CodexBarCLI")
         let candidates = [bundled.path] + directories.flatMap { path in bin.map { "\(path)/\($0)" } }
         return candidates.first(where: fm.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }
     }

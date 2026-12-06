@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+target_directory=$1
+mkdir -p "$target_directory"
+stage=$(mktemp -d "$target_directory/.ai-usage-install.XXXXXX")
+target="$target_directory/AI Usage.app"
+backup="$stage/Previous.app"
+cleanup() {
+    if [ -e "$backup" ] && [ ! -e "$target" ]; then mv "$backup" "$target"; fi
+    rm -rf "$stage"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+ditto "dist/AI Usage.app" "$stage/AI Usage.app"
+codesign --verify --strict "$stage/AI Usage.app"
+if [ -e "$target" ]; then
+    bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$target/Contents/Info.plist" 2>/dev/null || :)
+    if [ "$bundle_id" != "local.julgarfield.aiusage" ]; then
+        echo "There is already a different application at $target." >&2
+        exit 1
+    fi
+    mv "$target" "$backup"
+fi
+mv "$stage/AI Usage.app" "$target"
+printf 'Installed %s\n' "$target"

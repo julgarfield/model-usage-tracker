@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+configuration=${CONFIGURATION:-release}
+swift build --disable-sandbox -c "$configuration" --product AIUsage
+bin=$(swift build --disable-sandbox -c "$configuration" --show-bin-path)
+mkdir -p dist
+stage=$(mktemp -d dist/stage.XXXXXX)
+trap 'rm -rf "$stage"' EXIT HUP INT TERM
+app="$stage/AI Usage.app"
+contents="$app/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+cp "$bin/AIUsage" "$contents/MacOS/"
+cp Resources/Info.plist "$contents/"
+cp Resources/AppIcon.icns Resources/CodexBar-LICENSE Resources/Marks/*.png "$contents/Resources/"
+
+dependency=.tools/codexbar-0.85.0
+if [ -x "$dependency/CodexBarCLI" ]; then
+    mkdir "$contents/Resources/CodexBar"
+    cp "$dependency/CodexBarCLI" "$contents/Resources/CodexBar/"
+    cp -R "$dependency/CodexBar_CodexBarCore.bundle" "$contents/Resources/CodexBar/"
+    cp "$dependency/THIRD_PARTY_NOTICES" "$contents/Resources/CodexBar-THIRD-PARTY-NOTICES"
+fi
+
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+rm -rf "dist/AI Usage.app"
+mv "$app" "dist/AI Usage.app"
+echo "Built dist/AI Usage.app"
