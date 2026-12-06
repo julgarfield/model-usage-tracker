@@ -183,7 +183,7 @@ public struct CodexBar: UsageProviding {
         if mentions(["sign in", "signed out", "log in", "login", "cookie", "credential", "keychain", "401", "403", "unauthorized", "token expired"]) {
             return .authentication
         }
-        if mentions(["unknown option", "unknown source", "unsupported", "parse", "decod", "invalid response", "unrecognized"]) {
+        if mentions(["unknown option", "unknown source", "unsupported", "parse", "decod", "invalid response", "response changed", "unrecognized"]) {
             return .invalidResponse
         }
         return .unavailable

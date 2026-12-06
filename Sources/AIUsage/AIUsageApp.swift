@@ -60,6 +60,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         return false
     }
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard urls.contains(where: { $0.absoluteString == "aiusage://refresh" }) else { return }
+        monitor.refresh()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func showDashboard() {
@@ -77,7 +82,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             let hostingController = NSHostingController(rootView: dashboard)
             hostingController.sizingOptions = []
             created.contentViewController = hostingController
-            created.contentMinSize = NSSize(width: 665, height: 535)
+            created.contentMinSize = NSSize(width: 320, height: 360)
             created.setContentSize(NSSize(width: 780, height: 565))
             created.level = settings.floating ? .floating : .normal
             created.center()

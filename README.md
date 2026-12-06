@@ -37,6 +37,7 @@ References for the retrieval methods and scope are [CodexBar CLI](https://github
 
 - The inner ring shows the short-term window, and the outer ring shows the weekly window. Other reported limits appear as separate rows.
 - Refresh runs at launch and every five minutes by default. Use **⌘R** or the Refresh button for an immediate check. The dashboard shows the latest successful source timestamp. A failed refresh keeps prior readings marked stale.
+- Double-click **Refresh Connections.command** in the project folder to launch AI Usage and retry every enabled provider. From Terminal, run `"./Refresh Connections.command"`. For an installed copy, pass its app path as the first argument. The script uses your existing sign-ins. If a provider asks you to sign in again, follow its instructions in **Settings → Providers**, then rerun the script.
 - Reset countdowns update from the local clock. **Reset due** means the reported timestamp has passed. The next provider refresh supplies the new measurement.
 - Use **⌘,** for Settings, **⌘1** for the dashboard, and **⌘W** to close it. Monitoring continues through the menu bar icon until you quit with **⌘Q** or the menu bar Quit button.
 - Settings controls the refresh interval, percentage display, appearance, launch at login, menu-bar-only mode, and floating dashboard. Launch at login uses macOS Login Items. macOS may ask for approval in System Settings after you enable it.

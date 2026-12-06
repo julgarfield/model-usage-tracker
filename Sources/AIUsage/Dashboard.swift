@@ -8,37 +8,54 @@ struct Dashboard: View {
     let showDashboard: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
+        if compact {
+            dashboard(stacked: false)
+                .frame(width: 525, height: 400)
+        } else {
+            GeometryReader { geometry in
+                dashboard(stacked: geometry.size.width < 665)
+            }
+        }
+    }
+
+    private func dashboard(stacked: Bool) -> some View {
+        let layout = stacked
+            ? AnyLayout(VStackLayout(spacing: 18))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: compact ? 12 : 24))
+        let horizontalPadding: CGFloat = stacked ? 16 : (compact ? 14 : 30)
+
+        return VStack(spacing: 0) {
+            header(stacked: stacked)
             Divider()
             ScrollView {
                 TimelineView(.periodic(from: .now, by: 60)) { timeline in
-                    HStack(alignment: .top, spacing: compact ? 12 : 24) {
+                    layout {
                         ForEach(Provider.allCases) { provider in
                             ProviderCard(
                                 provider: provider, reading: monitor.readings[provider],
                                 enabled: settings.isEnabled(provider), remaining: settings.remaining,
-                                compact: compact, now: timeline.date
+                                compact: compact, stacked: stacked, now: timeline.date
                             )
                             .frame(maxWidth: .infinity)
+                            if stacked && provider != Provider.allCases.last {
+                                Divider()
+                            }
                         }
                     }
-                    .padding(.horizontal, compact ? 14 : 30)
-                    .padding(.vertical, compact ? 17 : 29)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.vertical, compact || stacked ? 17 : 29)
                 }
             }
             Divider()
-            footer
+            footer(stacked: stacked)
         }
         .background(.background)
-        .frame(minWidth: compact ? 525 : 665, minHeight: compact ? 400 : 535)
-        .frame(width: compact ? 525 : nil, height: compact ? 400 : nil)
     }
 
-    private var header: some View {
+    private func header(stacked: Bool) -> some View {
         HStack(alignment: .center, spacing: 13) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("AI Usage").font(compact ? .title2.bold() : .largeTitle.bold())
+                Text("AI Usage").font(compact || stacked ? .title2.bold() : .largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
                 Text(settings.remaining ? "Percentage remaining" : "Percentage used")
                     .font(.subheadline)
@@ -51,7 +68,7 @@ struct Dashboard: View {
             Button {
                 monitor.refresh()
             } label: {
-                if compact {
+                if compact || stacked {
                     Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                 } else {
                     Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.titleAndIcon)
@@ -64,13 +81,13 @@ struct Dashboard: View {
             }
             .help("Settings (⌘,)")
         }
-        .controlSize(compact ? .regular : .large)
-        .padding(.horizontal, compact ? 17 : 30)
+        .controlSize(compact || stacked ? .regular : .large)
+        .padding(.horizontal, compact || stacked ? 17 : 30)
         .padding(.top, compact ? 15 : 37)
-        .padding(.bottom, compact ? 13 : 20)
+        .padding(.bottom, compact || stacked ? 13 : 20)
     }
 
-    private var footer: some View {
+    private func footer(stacked: Bool) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "clock").accessibilityHidden(true)
             if let updated = monitor.lastUpdate {
@@ -90,8 +107,8 @@ struct Dashboard: View {
         }
         .font(.caption)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, compact ? 17 : 30)
-        .padding(.vertical, compact ? 10 : 13)
+        .padding(.horizontal, compact || stacked ? 17 : 30)
+        .padding(.vertical, compact || stacked ? 10 : 13)
     }
 }
 
@@ -102,8 +119,10 @@ private struct ProviderCard: View {
     let enabled: Bool
     let remaining: Bool
     let compact: Bool
+    let stacked: Bool
     let now: Date
 
+    private var small: Bool { compact || stacked }
     private var snapshot: UsageSnapshot? { enabled ? reading?.snapshot : nil }
 
     private var accent: Color {
@@ -115,10 +134,23 @@ private struct ProviderCard: View {
     }
 
     var body: some View {
-        VStack(spacing: compact ? 9 : 12) {
+        let layout = stacked
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+            : AnyLayout(VStackLayout(spacing: compact ? 9 : 12))
+
+        layout {
+            identity
+                .frame(width: stacked ? 100 : nil)
+            details
+                .frame(maxWidth: stacked ? .infinity : nil)
+        }
+    }
+
+    private var identity: some View {
+        VStack(spacing: small ? 9 : 12) {
             gauge
             VStack(spacing: 3) {
-                Text(provider.name).font(compact ? .headline : .title3.bold())
+                Text(provider.name).font(small ? .headline : .title3.bold())
                     .accessibilityAddTraits(.isHeader)
                 Text(snapshot?.plan ?? provider.tier)
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -126,8 +158,14 @@ private struct ProviderCard: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
+            .multilineTextAlignment(.center)
+        }
+    }
+
+    private var details: some View {
+        VStack(spacing: small ? 9 : 12) {
             if enabled {
-                VStack(spacing: compact ? 7 : 10) {
+                VStack(spacing: small ? 7 : 10) {
                     metric(snapshot?.shortTerm, fallback: "Short term", outer: false)
                     metric(snapshot?.weekly, fallback: "Weekly", outer: true)
                     ForEach(snapshot?.windows.filter { $0.id != snapshot?.shortTerm?.id && $0.id != snapshot?.weekly?.id } ?? []) {
@@ -149,10 +187,10 @@ private struct ProviderCard: View {
     }
 
     private var gauge: some View {
-        let size: CGFloat = compact ? 92 : 137
+        let size: CGFloat = small ? 92 : 137
         return ZStack {
-            ring(snapshot?.weekly, diameter: size, width: compact ? 6 : 8, tone: accent)
-            ring(snapshot?.shortTerm, diameter: size * 0.75, width: compact ? 4 : 5, tone: accent.opacity(0.73))
+            ring(snapshot?.weekly, diameter: size, width: small ? 6 : 8, tone: accent)
+            ring(snapshot?.shortTerm, diameter: size * 0.75, width: small ? 4 : 5, tone: accent.opacity(0.73))
             if let url = Bundle.main.url(forResource: provider.rawValue, withExtension: "png"),
                let image = NSImage(contentsOf: url) {
                 Image(nsImage: image).renderingMode(.template)
@@ -203,8 +241,8 @@ private struct ProviderCard: View {
                     .help(window.reset?.formatted(date: .abbreviated, time: .shortened) ?? "Reset timestamp unavailable")
             }
         }
-        .padding(.horizontal, compact ? 8 : 11)
-        .padding(.vertical, compact ? 6 : 8)
+        .padding(.horizontal, small ? 8 : 11)
+        .padding(.vertical, small ? 6 : 8)
         .background(.quaternary.opacity(0.38), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)
     }
