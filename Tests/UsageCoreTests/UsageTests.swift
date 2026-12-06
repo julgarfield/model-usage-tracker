@@ -48,6 +48,58 @@ struct UsageTests {
         #expect(snapshot.weekly == nil)
     }
 
+    @Test func fetchesClaudeCodeUsageWhenOAuthCredentialsChange() async throws {
+        let cli = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cli) }
+        try """
+        #!/bin/sh
+        case "$5" in
+          oauth)
+            echo '[{"provider":"claude","source":"oauth","error":{"message":"Claude Code credentials changed."}}]'
+            exit 1
+            ;;
+          cli)
+            echo '[{"provider":"claude","source":"claude","usage":{"updatedAt":"2026-12-06T20:00:00Z","primary":{"windowMinutes":300,"usedPercent":12},"secondary":{"windowMinutes":10080,"usedPercent":34}}}]'
+            ;;
+          *) exit 1 ;;
+        esac
+        """.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+
+        let snapshot = try await CodexBar(executable: cli).fetch(.claude)
+        #expect(snapshot.shortTerm?.used == 12)
+        #expect(snapshot.weekly?.used == 34)
+    }
+
+    @Test func retriesClaudeCodeWhenAnActiveSessionLacksAReset() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cli = directory.appending(path: "codexbar")
+        try """
+        #!/bin/sh
+        case "$5" in
+          oauth)
+            echo '[{"provider":"claude","source":"oauth","error":{"message":"Claude Code credentials changed."}}]'
+            exit 1
+            ;;
+          cli)
+            if [ -f "$0.called" ]; then
+              echo '[{"provider":"claude","source":"claude","usage":{"updatedAt":"2026-12-06T20:00:00Z","primary":{"windowMinutes":300,"usedPercent":12,"resetsAt":"2026-12-06T21:00:00Z"}}}]'
+            else
+              touch "$0.called"
+              echo '[{"provider":"claude","source":"claude","usage":{"updatedAt":"2026-12-06T20:00:00Z","primary":{"windowMinutes":300,"usedPercent":12}}}]'
+            fi
+            ;;
+          *) exit 1 ;;
+        esac
+        """.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+
+        let snapshot = try await CodexBar(executable: cli).fetch(.claude)
+        #expect(snapshot.shortTerm?.reset == ISO8601DateFormatter().date(from: "2026-12-06T21:00:00Z"))
+    }
+
     @Test func acceptsGeminiAppAndRejectsCLISubstitution() throws {
         let window = """
         "primary":{"usedPercent":34,"windowMinutes":300}

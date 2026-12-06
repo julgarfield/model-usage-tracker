@@ -32,11 +32,29 @@ public struct CodexBar: UsageProviding {
             do {
                 return try await Self.fetch(provider, source: "oauth", using: url)
             } catch let issue as UsageIssue where [.authentication, .unavailable].contains(issue) {
+                do {
+                    return try await Self.fetchClaudeCode(using: url)
+                } catch let issue as UsageIssue where issue != .rateLimited && issue != .missingCLI {
+                    // Claude Code may be absent or unable to read usage. Try the browser session.
+                }
                 return try await Self.fetch(provider, source: "web", using: url)
             }
         case .gemini:
             return try await Self.fetch(provider, source: "web", using: url)
         }
+    }
+
+    private static func fetchClaudeCode(using url: URL) async throws -> UsageSnapshot {
+        let snapshot = try await fetch(.claude, source: "cli", using: url)
+        guard let session = snapshot.shortTerm, session.used > 0, session.reset == nil else {
+            return snapshot
+        }
+
+        // The CLI can return the quota before its reset time is available in the terminal output.
+        let retry = try? await fetch(.claude, source: "cli", using: url)
+        try Task.checkCancellation()
+        if let retry, retry.shortTerm?.reset != nil { return retry }
+        return snapshot
     }
 
     private static func fetch(_ provider: Provider, source: String, using url: URL) async throws -> UsageSnapshot {
@@ -117,7 +135,7 @@ public struct CodexBar: UsageProviding {
         if let error = entry.error { throw issue(from: error.message) }
         let acceptedSources: Set<String> = switch provider {
         case .codex: ["oauth"]
-        case .claude: ["oauth", "web"]
+        case .claude: ["oauth", "claude", "cli", "web"]
         case .gemini: ["gemini app"]
         }
         guard acceptedSources.contains(entry.source.lowercased()) else { throw UsageIssue.invalidResponse }
