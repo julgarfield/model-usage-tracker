@@ -7,7 +7,7 @@ struct AIUsageApp: App {
     @NSApplicationDelegateAdaptor(AppController.self) private var controller
 
     var body: some Scene {
-        MenuBarExtra("AI Usage", systemImage: "chart.donut") {
+        MenuBarExtra("AI Usage", systemImage: "chart.pie") {
             Dashboard(settings: controller.settings, monitor: controller.monitor, compact: true) {
                 controller.showDashboard()
             }
