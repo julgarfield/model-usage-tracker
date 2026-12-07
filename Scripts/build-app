@@ -3,6 +3,29 @@ set -eu
 cd "$(dirname "$0")/.."
 
 configuration=${CONFIGURATION:-release}
+signing_identity=${AIUSAGE_SIGNING_IDENTITY:-}
+if [ -z "$signing_identity" ] && [ -f .tools/signing-identity ]; then
+    signing_identity=$(cat .tools/signing-identity)
+fi
+gemini_account=.tools/gemini-account.json
+if [ -f "$gemini_account" ]; then
+    gemini_profile=$(/usr/bin/plutil -extract profile raw "$gemini_account")
+    gemini_slot=$(/usr/bin/plutil -extract slot raw "$gemini_account")
+    gemini_email=$(/usr/bin/plutil -extract email raw "$gemini_account")
+    if ! printf '%s\n' "$gemini_profile" "$gemini_slot" "$gemini_email" | LC_ALL=C awk '
+        NR == 1 && /^(Default|Profile [0-9]+)$/ { profile = 1 }
+        NR == 2 && /^[0-9]$/ { slot = 1 }
+        NR == 3 && /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+$/ { email = 1 }
+        END { exit !(NR == 3 && profile && slot && email) }
+    '; then
+        echo "Check the Gemini Chrome profile, Google account slot, and email in $gemini_account." >&2
+        exit 1
+    fi
+    if [ ! -x .tools/codexbar-0.85.0/CodexBarCLI ]; then
+        echo "Run make setup to enable the Gemini Chrome profile." >&2
+        exit 1
+    fi
+fi
 swift build --disable-sandbox -c "$configuration" --product AIUsage
 bin=$(swift build --disable-sandbox -c "$configuration" --show-bin-path)
 mkdir -p dist
@@ -21,12 +44,19 @@ if [ -x "$dependency/CodexBarCLI" ]; then
     cp "$dependency/CodexBarCLI" "$contents/Resources/CodexBar/"
     cp -R "$dependency/CodexBar_CodexBarCore.bundle" "$contents/Resources/CodexBar/"
     # Backport the Gemini web session fix from CodexBar PR #5270 for v0.85.0.
-    cp Resources/CodexBarPatches/gemini-web.js \
-        "$contents/Resources/CodexBar/CodexBar_CodexBarCore.bundle/Contents/Resources/gemini-web.js"
+    gemini_plugin="$contents/Resources/CodexBar/CodexBar_CodexBarCore.bundle/Contents/Resources/gemini-web.js"
+    if [ -f "$gemini_account" ]; then
+        sed 's/const account = null;/const account = { profile: "'"$gemini_profile"'", slot: '"$gemini_slot"', email: "'"$gemini_email"'" };/' \
+            Resources/CodexBarPatches/gemini-web.js > "$gemini_plugin"
+        printf '%s\n' '{"version":1,"providers":[{"id":"gemini","enabled":true,"cookieSource":"auto"}]}' \
+            > "$contents/Resources/GeminiBrowserConfig.json"
+    else
+        cp Resources/CodexBarPatches/gemini-web.js "$gemini_plugin"
+    fi
     cp "$dependency/THIRD_PARTY_NOTICES" "$contents/Resources/CodexBar-THIRD-PARTY-NOTICES"
 fi
 
-codesign --force --sign - "$app"
+codesign --force --sign "${signing_identity:--}" "$app"
 codesign --verify --strict "$app"
 rm -rf "dist/AI Usage.app"
 mv "$app" "dist/AI Usage.app"

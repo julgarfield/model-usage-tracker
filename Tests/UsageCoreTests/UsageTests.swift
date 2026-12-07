@@ -117,6 +117,7 @@ struct UsageTests {
         ("The network connection was lost", UsageIssue.offline),
         ("Request timed out", UsageIssue.timeout),
         ("Unable to parse provider response", UsageIssue.invalidResponse),
+        ("Cannot read Chrome's profile. Check Files & Folders access.", UsageIssue.chromeProfileAccess),
     ])
     func mapsErrorsToFixedMessages(message: String, issue: UsageIssue) {
         let raw = Data("""

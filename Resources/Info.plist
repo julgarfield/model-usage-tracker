@@ -20,5 +20,7 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppDataUsageDescription</key>
+    <string>AI Usage reads the browser session for your selected Gemini account to show your usage limits.</string>
 </dict>
 </plist>

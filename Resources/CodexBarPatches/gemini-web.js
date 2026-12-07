@@ -8,6 +8,7 @@ defineProvider({
   cookiePolicy: { selection: "request-url", cache: "nonpersistent", imports: "access-gated" },
   async fetchUsage(ctx) {
     const domain = "gemini.google.com";
+    const account = null; // Replaced at build time when a Gemini account is configured.
     if (ctx.browser.availability(domain) === "off")
       throw ctx.fail.missingCredential("Gemini app cookies are disabled.");
     // UsagePageQuery from the public UsagePageSurface bundle; separate from Gemini CLI quotas.
@@ -23,15 +24,27 @@ defineProvider({
     const object = (value) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
     let attempted = false;
     for await (const session of ctx.browser.sessions(domain)) {
+      if (account && session.source !== `Chrome ${account.profile}`) continue;
       attempted = true;
+      const accountPrefix = account?.slot ? `/u/${account.slot}` : "";
+      if (account) {
+        const page = await ctx.http.get(`https://${domain}${accountPrefix}/usage`, { cookieSession: session.id });
+        if (page.status === 429) throw ctx.fail.rateLimited("Gemini app usage is rate limited.");
+        if (page.status >= 500) throw ctx.fail.providerUnavailable("Gemini app usage is temporarily unavailable.");
+        const accountLabel = page.bodyText.match(/aria-label="Google Account:[^"]*"/i)?.[0];
+        const email = accountLabel?.match(/\(([a-z0-9._%+-]+@[a-z0-9.-]+)\)"/i)?.[1];
+        if (page.status !== 200 || email?.toLowerCase() !== account.email.toLowerCase()) {
+          throw ctx.fail.authenticationExpired("Sign in to the configured Google account in Chrome and check its account slot.");
+        }
+      }
       // A denied default account and a dead cookie have the same 7/16 response. Try this profile first.
-      for (const prefix of ["", "/u/1", "/u/2", "/u/3"]) {
+      for (const prefix of account ? [accountPrefix] : ["", "/u/1", "/u/2", "/u/3"]) {
         const url =
           `https://${domain}${prefix}/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery` +
           `?query_signature=${encodeURIComponent(signature)}&variables=${encodeURIComponent(variables)}`;
         const response = await ctx.http.get(url, {
           cookieSession: session.id,
-          headers: { Referer: `https://${domain}/usage` },
+          headers: { Referer: `https://${domain}${prefix}/usage` },
           retryPolicy: "transientIdempotent",
         });
         const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.location || "" : "";
@@ -106,8 +119,11 @@ defineProvider({
         };
       }
       ctx.browser.rejectCookie(domain, session);
+      if (account) break;
     }
     if (attempted) throw ctx.fail.authenticationExpired("Sign in again at gemini.google.com/usage.");
+    if (account)
+      throw ctx.fail.missingCredential("Sign in to Gemini in the selected Chrome profile and check Chrome Safe Storage access.");
     throw ctx.fail.missingCredential(
       `Sign in at gemini.google.com/usage. Supported browsers: ${ctx.browser.supportedBrowsers}. Or paste its Cookie header.`,
     );

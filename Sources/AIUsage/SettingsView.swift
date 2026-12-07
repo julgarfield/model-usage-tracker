@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UsageCore
 
@@ -46,7 +47,11 @@ struct SettingsView: View {
                         ))
                         if settings.isEnabled(provider) {
                             Text(connection(for: provider)).font(.caption.weight(.medium))
-                            Text(provider.setup).font(.caption).foregroundStyle(.secondary)
+                            Text(monitor.readings[provider]?.issue?.detail(for: provider) ?? provider.setup)
+                                .font(.caption).foregroundStyle(.secondary)
+                            if provider == .gemini, monitor.readings[provider]?.issue == .chromeProfileAccess {
+                                Button("Choose Chrome Folder…", action: chooseChromeFolder)
+                            }
                         }
                         Link("Open usage page", destination: provider.accountPage)
                     }
@@ -67,5 +72,20 @@ struct SettingsView: View {
         if reading.pending { return "Checking connection…" }
         if reading.stale { return "Cached usage" }
         return reading.snapshot == nil ? "Usage unavailable" : "Connected"
+    }
+
+    private func chooseChromeFolder() {
+        let chrome = FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: "Library/Application Support/Google/Chrome", directoryHint: .isDirectory)
+        let panel = NSOpenPanel()
+        panel.directoryURL = chrome
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = false
+        panel.message = "Choose the Chrome folder to let AI Usage read the selected Gemini account’s session."
+        panel.prompt = "Grant Access"
+        if panel.runModal() == .OK, panel.url?.standardizedFileURL.path == chrome.standardizedFileURL.path {
+            monitor.refresh()
+        }
     }
 }

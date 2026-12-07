@@ -59,15 +59,21 @@ public struct CodexBar: UsageProviding {
 
     private static func fetch(_ provider: Provider, source: String, using url: URL) async throws -> UsageSnapshot {
         try Task.checkCancellation()
+        var environment = ProcessInfo.processInfo.environment
+        if provider == .gemini, let resources = Bundle.main.resourceURL,
+           url.path == resources.appendingPathComponent("CodexBar/CodexBarCLI").path,
+           let config = Bundle.main.url(forResource: "GeminiBrowserConfig", withExtension: "json") {
+            environment["CODEXBAR_CONFIG"] = config.path
+        }
         let data = try await run(url, arguments: [
             "usage", "--provider", provider.rawValue, "--source", source,
             "--json-only", "--log-level", "error", "--web-timeout", "12",
-        ])
+        ], environment: environment)
         try Task.checkCancellation()
         return try parse(data, for: provider)
     }
 
-    private static func run(_ url: URL, arguments: [String]) async throws -> Data {
+    private static func run(_ url: URL, arguments: [String], environment: [String: String]) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
@@ -75,6 +81,7 @@ public struct CodexBar: UsageProviding {
                 let exited = DispatchSemaphore(value: 0)
                 process.executableURL = url
                 process.arguments = arguments
+                process.environment = environment
                 process.standardInput = FileHandle.nullDevice
                 process.standardOutput = output
                 process.standardError = FileHandle.nullDevice
@@ -177,6 +184,7 @@ public struct CodexBar: UsageProviding {
     private static func issue(from message: String) -> UsageIssue {
         let message = message.lowercased()
         func mentions(_ terms: [String]) -> Bool { terms.contains(where: message.contains) }
+        if message.contains("cannot read chrome") && message.contains("files & folders") { return .chromeProfileAccess }
         if mentions(["429", "rate limit", "too many requests"]) { return .rateLimited }
         if mentions(["timed out", "timeout"]) { return .timeout }
         if mentions(["offline", "internet connection", "network", "could not connect", "could not find the server"]) { return .offline }
