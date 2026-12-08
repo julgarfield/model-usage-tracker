@@ -3,6 +3,13 @@ import Testing
 @testable import UsageCore
 
 struct UsageTests {
+    @Test func dashboardPacksCardsInOrderAndFitsNarrowWindows() {
+        let widths: [CardWidth] = [.standard, .wide, .standard, .fullRow, .wide]
+        #expect(DashboardLayout.rows(widths: widths, columns: 3) == [[0, 1], [2], [3], [4]])
+        #expect(DashboardLayout.rows(widths: widths, columns: 1) == [[0], [1], [2], [3], [4]])
+        #expect(DashboardLayout.rows(widths: widths, columns: 4) == [[0, 1, 2], [3], [4]])
+        #expect(DashboardLayout.rows(widths: [], columns: 3).isEmpty)
+    }
     private func payload(_ usage: String, provider: Provider = .codex, source: String = "oauth") -> Data {
         Data("""
         [{"provider":"\(provider.rawValue)","source":"\(source)","account":"private@example.invalid",
@@ -46,6 +53,25 @@ struct UsageTests {
         """), for: .codex)
         #expect(snapshot.shortTerm?.title == "24-hour")
         #expect(snapshot.weekly == nil)
+    }
+
+    @Test func fetchesCodexUsageFromTheBrowserWithoutALocalCodexLogin() async throws {
+        let cli = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cli) }
+        try """
+        #!/bin/sh
+        case "$5" in
+          oauth)
+            echo '[{"provider":"codex","source":"oauth","error":{"message":"OAuth credentials missing"}}]'
+            ;;
+          web)
+            echo '[{"provider":"codex","source":"openai-web","usage":{"updatedAt":"2026-12-06T20:00:00Z","primary":{"windowMinutes":300,"usedPercent":25}}}]'
+            ;;
+        esac
+        """.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+        let snapshot = try await CodexBar(executable: cli).fetch(.codex)
+        #expect(snapshot.shortTerm?.used == 25)
     }
 
     @Test func fetchesClaudeCodeUsageWhenOAuthCredentialsChange() async throws {
@@ -111,6 +137,29 @@ struct UsageTests {
         }
     }
 
+    @Test func discoversAndFetchesAnAdditionalProviderUsingItsConfiguredSource() async throws {
+        let cli = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cli) }
+        try """
+        #!/bin/sh
+        if [ "$1 $2" = 'config providers' ]; then
+          echo '[{"provider":"cursor","displayName":"Cursor"},{"provider":"cursor","displayName":"Duplicate"},{"provider":"codex","displayName":"Codex"},{"provider":"both","displayName":"Both"},{"provider":"azureopenai","displayName":"Azure OpenAI"},{"provider":"doubao","displayName":"Doubao"}]'
+        elif [ "$1 $2 $3 $4" = 'usage --provider cursor --json-only' ]; then
+          echo '[{"provider":"cursor","source":"Cursor usage API","rateWindowLabels":{"primary":"Included requests"},"usage":{"updatedAt":"2026-12-06T20:00:00Z","primary":{"usedPercent":35,"windowMinutes":43200}}}]'
+        else
+          exit 1
+        fi
+        """.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+        let backend = CodexBar(executable: cli)
+        let providers = try await backend.listProviders()
+        #expect(providers.map(\.name) == ["ChatGPT", "Cursor"])
+        let cursor = try #require(providers.last?.id)
+        let snapshot = try await backend.fetch(cursor)
+        #expect(snapshot.windows.map(\.title) == ["Included requests"])
+        #expect(snapshot.windows.first?.used == 35)
+    }
+
     @Test(arguments: [
         ("HTTP 429: Too Many Requests", UsageIssue.rateLimited),
         ("No OAuth credentials found", UsageIssue.authentication),
@@ -166,8 +215,9 @@ struct UsageTests {
         #expect(try !String(contentsOf: url, encoding: .utf8).contains("private@example.invalid"))
         try Data("damaged".utf8).write(to: url)
         #expect(cache.load().isEmpty)
-        try cache.save([.claude: snapshot])
-        #expect(cache.load() == [.claude: snapshot])
+        let cursor = try #require(Provider(rawValue: "cursor"))
+        try cache.save([.claude: snapshot, cursor: snapshot])
+        #expect(cache.load() == [.claude: snapshot, cursor: snapshot])
     }
 
     @Test func missingBackendExecutableIsActionable() async {

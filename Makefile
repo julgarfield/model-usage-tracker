@@ -1,7 +1,7 @@
 APPLICATIONS_DIR ?= $(HOME)/Applications
 APP := dist/AI Usage.app
 
-.PHONY: build run test clean install setup
+.PHONY: build run test clean install setup package package-windows
 
 build:
 	./Scripts/build-app
@@ -20,3 +20,9 @@ install: build
 
 setup:
 	./Scripts/setup-codexbar
+
+package:
+	./Scripts/package-dmg
+
+package-windows:
+	python3 Windows/package.py

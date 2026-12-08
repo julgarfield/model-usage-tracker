@@ -32,10 +32,6 @@ final class Monitor: ObservableObject {
         readings = snapshots.mapValues { Reading(snapshot: $0, stale: true) }
     }
 
-    var lastUpdate: Date? {
-        readings.filter { settings.isEnabled($0.key) }.values.compactMap { $0.snapshot?.updated }.max()
-    }
-
     var isRefreshing: Bool { !inFlight.isEmpty }
 
     func start() {
@@ -55,8 +51,8 @@ final class Monitor: ObservableObject {
     }
 
     func refresh(manual: Bool = true) {
-        for provider in Provider.allCases {
-            refresh(provider, manual: manual)
+        for placement in settings.providers where placement.isVisible {
+            refresh(placement.id, manual: manual)
         }
     }
 
@@ -91,7 +87,7 @@ final class Monitor: ObservableObject {
     }
 
     @discardableResult
-    private func refresh(_ provider: Provider, manual: Bool) -> Task<Void, Never>? {
+    func refresh(_ provider: Provider, manual: Bool = true) -> Task<Void, Never>? {
         guard settings.isEnabled(provider) else { return nil }
         if let existing = inFlight[provider] { return existing }
         if let until = backoff[provider]?.until, until > .now,

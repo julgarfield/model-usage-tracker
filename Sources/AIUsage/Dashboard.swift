@@ -9,49 +9,81 @@ struct Dashboard: View {
     let compact: Bool
     let showDashboard: () -> Void
 
+    private var visibleProviders: [Preferences.Placement] {
+        settings.providers.filter { compact ? $0.menuBar : $0.dashboard }
+    }
+
     var body: some View {
         if compact {
-            dashboard(stacked: false)
+            dashboard(width: 525)
                 .frame(width: 525, height: 400)
         } else {
             GeometryReader { geometry in
-                dashboard(stacked: geometry.size.width < 665)
+                dashboard(width: geometry.size.width)
             }
         }
     }
 
-    private func dashboard(stacked: Bool) -> some View {
-        let layout = stacked
-            ? AnyLayout(VStackLayout(spacing: 18))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: compact ? 12 : 24))
-        let horizontalPadding: CGFloat = stacked ? 16 : (compact ? 14 : 30)
+    private func dashboard(width: CGFloat) -> some View {
+        let narrow = !compact && width < 665
+        let horizontalPadding: CGFloat = compact ? 14 : (narrow ? 16 : 30)
+        let tight = !compact && settings.tightSpacing
+        let gap: CGFloat = compact || tight ? 10 : 18
+        let providers = visibleProviders
+        let available = max(1, width - horizontalPadding * 2)
+        let capacity = max(1, Int((available + gap) / ((compact ? 145 : 185) + gap)))
+        let requested = compact ? 3 : settings.dashboardColumns
+        let automatic = narrow ? 1 : min(4, max(1, providers.count))
+        let columns = min(capacity, requested == 0 ? automatic : requested)
+        let widths = providers.map { compact ? CardWidth.standard : ($0.cardWidth ?? .standard) }
+        let rows = DashboardLayout.rows(widths: widths, columns: columns)
+        let columnWidth = (available - gap * CGFloat(columns - 1)) / CGFloat(columns)
 
         return VStack(spacing: 0) {
-            header(stacked: stacked)
+            header(stacked: narrow)
             Divider()
-            ScrollView {
-                TimelineView(.periodic(from: .now, by: 60)) { timeline in
-                    layout {
-                        ForEach(Provider.allCases) { provider in
-                            ProviderCard(
-                                provider: provider, reading: monitor.readings[provider],
-                                enabled: settings.isEnabled(provider), remaining: settings.remaining,
-                                compact: compact, stacked: stacked, now: timeline.date,
-                                reconnectGemini: reconnectGemini,
-                                reconnectingGemini: monitor.isReconnectingGemini
-                            )
-                            .frame(maxWidth: .infinity)
-                            if stacked && provider != Provider.allCases.last {
-                                Divider()
+            if providers.isEmpty {
+                ContentUnavailableView {
+                    Label("No providers shown", systemImage: "chart.pie")
+                } description: {
+                    Text("Choose which providers to show in Settings → Providers.")
+                } actions: {
+                    SettingsLink { Text("Open Settings") }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                        LazyVStack(alignment: .leading, spacing: gap) {
+                            ForEach(rows, id: \.self) { row in
+                                HStack(alignment: .top, spacing: gap) {
+                                    ForEach(row, id: \.self) { index in
+                                        let placement = providers[index]
+                                        let span = widths[index].span(in: columns)
+                                        let cardWidth = columnWidth * CGFloat(span) + gap * CGFloat(span - 1)
+                                        ProviderCard(
+                                            option: placement.option, reading: monitor.readings[placement.id],
+                                            remaining: settings.remaining, compact: compact || tight,
+                                            stacked: !compact && (columns == 1 || span > 1),
+                                            summary: !compact && placement.cardDetail == .summary,
+                                            now: timeline.date, reconnectGemini: reconnectGemini,
+                                            reconnectingGemini: monitor.isReconnectingGemini
+                                        )
+                                        .padding(compact || tight ? 8 : 13)
+                                        .frame(width: cardWidth)
+                                        .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 13))
+                                    }
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, horizontalPadding)
+                        .padding(.vertical, compact || tight || narrow ? 12 : 20)
                     }
-                    .padding(.horizontal, horizontalPadding)
-                    .padding(.vertical, compact || stacked ? 17 : 29)
                 }
             }
             Divider()
-            footer(stacked: stacked)
+            footer(stacked: narrow)
         }
         .background(.background)
         .alert("Couldn’t open Gemini", isPresented: $geminiPageFailedToOpen) {
@@ -91,7 +123,7 @@ struct Dashboard: View {
                     Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.titleAndIcon)
                 }
             }
-            .disabled(monitor.isRefreshing || !Provider.allCases.contains(where: settings.isEnabled))
+            .disabled(monitor.isRefreshing || !settings.providers.contains(where: \.isVisible))
             .help("Refresh usage (⌘R)")
             SettingsLink {
                 Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly)
@@ -107,7 +139,7 @@ struct Dashboard: View {
     private func footer(stacked: Bool) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "clock").accessibilityHidden(true)
-            if let updated = monitor.lastUpdate {
+            if let updated = visibleProviders.compactMap({ monitor.readings[$0.id]?.snapshot?.updated }).max() {
                 Text("Last updated \(updated.formatted(.dateTime.month(.abbreviated).day().hour().minute()))")
             } else {
                 Text("No successful update yet")
@@ -131,48 +163,57 @@ struct Dashboard: View {
 
 private struct ProviderCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let provider: Provider
+    let option: ProviderOption
     let reading: Monitor.Reading?
-    let enabled: Bool
     let remaining: Bool
     let compact: Bool
     let stacked: Bool
+    let summary: Bool
     let now: Date
     let reconnectGemini: () -> Void
     let reconnectingGemini: Bool
 
-    private var small: Bool { compact || stacked }
-    private var snapshot: UsageSnapshot? { enabled ? reading?.snapshot : nil }
+    private var small: Bool { compact || stacked || summary }
+    private var provider: Provider { option.id }
+    private var snapshot: UsageSnapshot? { reading?.snapshot }
+    private var hasSubscriptionLayout: Bool { Provider.builtIns.contains(provider) }
+    private var inner: UsageWindow? { hasSubscriptionLayout ? snapshot?.shortTerm : snapshot?.windows.first }
+    private var outer: UsageWindow? {
+        hasSubscriptionLayout ? snapshot?.weekly : snapshot?.windows.dropFirst().first
+    }
 
     private var accent: Color {
         switch provider {
         case .codex: Color(red: 16 / 255, green: 163 / 255, blue: 127 / 255)
         case .claude: Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
         case .gemini: Color(red: 66 / 255, green: 133 / 255, blue: 244 / 255)
+        default: .accentColor
         }
     }
 
     var body: some View {
-        let layout = stacked
+        let horizontal = stacked && !summary
+        let layout = horizontal
             ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
             : AnyLayout(VStackLayout(spacing: compact ? 9 : 12))
 
         layout {
             identity
-                .frame(width: stacked ? 100 : nil)
+                .frame(width: horizontal ? 100 : nil)
             details
-                .frame(maxWidth: stacked ? .infinity : nil)
+                .frame(maxWidth: horizontal ? .infinity : nil)
         }
     }
 
     private var identity: some View {
         VStack(spacing: small ? 9 : 12) {
-            gauge
+            if !summary { gauge }
             VStack(spacing: 3) {
-                Text(provider.name).font(small ? .headline : .title3.bold())
+                Text(option.name).font(small ? .headline : .title3.bold())
                     .accessibilityAddTraits(.isHeader)
-                Text(snapshot?.plan ?? provider.tier)
-                    .font(.subheadline).foregroundStyle(.secondary)
+                if let plan = snapshot?.plan {
+                    Text(plan).font(.subheadline).foregroundStyle(.secondary)
+                }
                 Text(provider.scope)
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -183,30 +224,31 @@ private struct ProviderCard: View {
 
     private var details: some View {
         VStack(spacing: small ? 9 : 12) {
-            if enabled {
-                VStack(spacing: small ? 7 : 10) {
-                    metric(snapshot?.shortTerm, fallback: "Short term", outer: false)
-                    metric(snapshot?.weekly, fallback: "Weekly", outer: true)
-                    ForEach(snapshot?.windows.filter { $0.id != snapshot?.shortTerm?.id && $0.id != snapshot?.weekly?.id } ?? []) {
+            VStack(spacing: small ? 7 : 10) {
+                if hasSubscriptionLayout || inner != nil {
+                    metric(inner, fallback: "Short term", outer: false)
+                }
+                if hasSubscriptionLayout || outer != nil {
+                    metric(outer, fallback: "Weekly", outer: true)
+                }
+                if !summary {
+                    ForEach(snapshot?.windows.filter { $0.id != inner?.id && $0.id != outer?.id } ?? []) {
                         metric($0, fallback: $0.title, outer: nil)
                     }
                 }
-                status
-                if let snapshot, reading?.stale == false {
-                    Text("Updated \(snapshot.updated.formatted(.dateTime.hour().minute().second()))")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .help(snapshot.updated.formatted(date: .abbreviated, time: .standard))
-                }
-                if provider == .gemini {
-                    Button(reconnectingGemini ? "Retrying Gemini…" : "Reconnect Gemini", action: reconnectGemini)
-                        .controlSize(.small)
-                        .disabled(reconnectingGemini)
-                        .help("Open the Gemini usage page in your browser and retry the connection automatically.")
-                }
-            } else {
-                Label("Disabled", systemImage: "pause.circle")
-                    .font(.caption).foregroundStyle(.secondary)
+            }
+            status
+            if let snapshot, reading?.stale == false {
+                Text("Updated \(snapshot.updated.formatted(.dateTime.hour().minute().second()))")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .help(snapshot.updated.formatted(date: .abbreviated, time: .standard))
+            }
+            if provider == .gemini, reading?.stale == true, reading?.issue != nil {
+                Button(reconnectingGemini ? "Retrying Gemini…" : "Reconnect Gemini", action: reconnectGemini)
+                    .controlSize(.small)
+                    .disabled(reconnectingGemini)
+                    .help("Open the Gemini usage page in your browser and retry the connection automatically.")
             }
         }
     }
@@ -214,24 +256,26 @@ private struct ProviderCard: View {
     private var gauge: some View {
         let size: CGFloat = small ? 92 : 137
         return ZStack {
-            ring(snapshot?.weekly, diameter: size, width: small ? 6 : 8, tone: accent)
-            ring(snapshot?.shortTerm, diameter: size * 0.75, width: small ? 4 : 5, tone: accent.opacity(0.73))
+            ring(outer, diameter: size, width: small ? 6 : 8, tone: accent)
+            ring(inner, diameter: size * 0.75, width: small ? 4 : 5, tone: accent.opacity(0.73))
             if let url = Bundle.main.url(forResource: provider.rawValue, withExtension: "png"),
                let image = NSImage(contentsOf: url) {
                 Image(nsImage: image).renderingMode(.template)
                     .resizable().scaledToFit().frame(width: size * 0.39, height: size * 0.39)
                     .foregroundStyle(accent)
+            } else {
+                Image(systemName: "chart.bar").font(.system(size: size * 0.25))
+                    .foregroundStyle(accent)
             }
         }
         .frame(width: size, height: size)
-        .opacity(enabled ? 1 : 0.45)
         .accessibilityHidden(true)
     }
 
     private func ring(_ window: UsageWindow?, diameter: CGFloat, width: CGFloat, tone: Color) -> some View {
         let fraction = (window?.percent(remaining: remaining) ?? 0) / 100
         return ZStack {
-            Circle().strokeBorder(accent.opacity(enabled ? 0.15 : 0.10), lineWidth: width)
+            Circle().strokeBorder(tone.opacity(0.15), lineWidth: width)
             Circle().inset(by: width / 2)
                 .trim(from: 0, to: fraction)
                 .stroke(tone, style: StrokeStyle(lineWidth: width, lineCap: .round))
@@ -289,7 +333,7 @@ private struct ProviderCard: View {
                 .font(.caption).foregroundStyle(.secondary)
         } else if snapshot == nil {
             Text("Waiting for usage…").font(.caption).foregroundStyle(.secondary)
-        } else if snapshot?.shortTerm == nil || snapshot?.weekly == nil {
+        } else if hasSubscriptionLayout && (inner == nil || outer == nil) {
             Text("The provider didn’t report this window.")
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

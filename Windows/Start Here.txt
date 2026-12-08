@@ -1,0 +1,48 @@
+AI Usage for Windows
+
+This package is for 64-bit Windows 11 PCs. To check, open the Start menu
+and search for About your PC, then look for System type.
+
+INSTALL
+
+1. Right-click AI-Usage-Windows-x64.zip and choose Extract All.
+2. Open the extracted AI Usage folder and double-click AI Usage.exe.
+   Keep the whole folder together. The app uses the CodexBar folder beside it.
+3. You can reopen the dashboard from the AI Usage icon near the clock.
+   If the icon is hidden, click the up arrow near the clock. Right-click
+   the icon and choose Quit AI Usage to stop refreshing in the background.
+
+The ZIP includes everything needed to launch the tracker. Windows may show
+a SmartScreen warning because this build has no publisher signature. Confirm
+that you got the file from someone you trust before deciding whether to open it.
+
+CONNECT YOUR ACCOUNTS
+
+1. Open Firefox. Sign in to each provider on the corresponding usage page
+   below, then return to AI Usage and click Refresh. Firefox is a good
+   first choice because some Chrome and Edge profiles protect their sessions
+   from other apps. You can keep using your usual browser for everything else.
+
+   ChatGPT (Codex allowance): https://chatgpt.com/codex/settings/usage
+   Claude: https://claude.ai/settings/usage
+   Gemini (browser subscription): https://gemini.google.com/usage
+
+2. Open Settings to add other providers and choose Show on dashboard and
+   Show in system tray. Some other providers require their own sign-in or
+   CodexBar setup before they can report a quota.
+3. If Gemini shows stale usage, click Reconnect Gemini. Complete any Google
+   sign-in or verification in the browser. If you signed in using Firefox
+   separately, return to AI Usage and click Refresh.
+
+To arrange the dashboard, open Settings. Choose the column count and spacing,
+set Card width and Card detail for each provider, or select a provider and use
+Move Up and Move Down. Click Save to apply the layout.
+
+If the ChatGPT card still asks you to sign in, sign in to OpenAI's Codex
+app with the same ChatGPT account and refresh. For Claude, signing into
+Claude Code is another option if the browser connection is unavailable.
+
+Usage readings and preferences are stored on this PC. AI Usage connects
+through the bundled Windows CodexBar helper.
+
+Firefox download: https://www.mozilla.org/firefox/new/

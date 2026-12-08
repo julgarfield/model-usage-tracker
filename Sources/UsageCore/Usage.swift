@@ -1,7 +1,17 @@
 import Foundation
 
-public enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
-    case codex, claude, gemini
+public struct Provider: RawRepresentable, Codable, Hashable, Identifiable, Sendable {
+    public let rawValue: String
+    public static let codex = Self(rawValue: "codex")!
+    public static let claude = Self(rawValue: "claude")!
+    public static let gemini = Self(rawValue: "gemini")!
+    public static let builtIns: [Self] = [.codex, .claude, .gemini]
+
+    public init?(rawValue: String) {
+        guard rawValue.range(of: #"^[a-z0-9][a-z0-9_-]{0,63}$"#, options: .regularExpression) != nil,
+              !["all", "both", "cli"].contains(rawValue) else { return nil }
+        self.rawValue = rawValue
+    }
 
     public var id: Self { self }
     public var name: String {
@@ -9,14 +19,7 @@ public enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
         case .codex: "ChatGPT"
         case .claude: "Claude"
         case .gemini: "Gemini"
-        }
-    }
-
-    public var tier: String {
-        switch self {
-        case .codex: "Plus"
-        case .claude: "Pro"
-        case .gemini: "Google AI Pro"
+        default: rawValue
         }
     }
 
@@ -25,24 +28,39 @@ public enum Provider: String, CaseIterable, Codable, Identifiable, Sendable {
         case .codex: "Codex-reported allowance"
         case .claude: "Claude & Claude Code"
         case .gemini: "Gemini consumer app"
+        default: "CodexBar-reported usage"
         }
     }
 
-    public var accountPage: URL {
+    public var accountPage: URL? {
         switch self {
-        case .codex: URL(string: "https://chatgpt.com/codex/settings/usage")!
-        case .claude: URL(string: "https://claude.ai/settings/usage")!
-        case .gemini: URL(string: "https://gemini.google.com/usage")!
+        case .codex: URL(string: "https://chatgpt.com/codex/settings/usage")
+        case .claude: URL(string: "https://claude.ai/settings/usage")
+        case .gemini: URL(string: "https://gemini.google.com/usage")
+        default: nil
         }
     }
 
     public var setup: String {
         switch self {
-        case .codex: "Run codex login in Terminal and choose Sign in with ChatGPT."
-        case .claude: "Run claude auth login and choose your Claude subscription, or sign in to claude.ai in a supported browser."
-        case .gemini: "Sign in to the Gemini usage page in a supported browser with your Google AI Pro account. If needed, configure Gemini app cookies in CodexBar."
+        case .codex: "Open the usage page and sign in with your ChatGPT account. If the browser connection is unavailable, sign in to Codex."
+        case .claude: "Open the usage page and sign in to Claude. If you use Claude Code, its sign-in also works."
+        case .gemini: "Open the usage page and sign in with your Google AI account. Then refresh AI Usage."
+        default: "Follow the CodexBar setup guide for this provider, then refresh AI Usage."
         }
     }
+}
+
+public struct ProviderOption: Codable, Identifiable, Sendable {
+    public let id: Provider
+    public let name: String
+
+    public init(id: Provider, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    public static let builtIns = Provider.builtIns.map { Self(id: $0, name: $0.name) }
 }
 
 public struct UsageWindow: Codable, Equatable, Identifiable, Sendable {

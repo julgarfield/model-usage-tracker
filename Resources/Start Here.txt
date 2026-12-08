@@ -1,0 +1,46 @@
+AI Usage for Mac
+
+AI Usage works on Intel and Apple silicon Macs running macOS 14 Sonoma or later.
+To check your version, click the Apple menu and choose About This Mac.
+
+INSTALL
+
+1. Drag AI Usage onto Applications in this window.
+2. Open Finder, click Applications, then double-click AI Usage.
+3. Once AI Usage opens, you can close and eject this disk image.
+
+The disk image includes the helper used to read usage limits. You don't need
+GitHub, Terminal, a developer account, or a separate CodexBar installation to
+install AI Usage.
+
+If macOS says it can't verify the app, this copy was built without Apple
+notarization. If you trust the copy you received, try opening it once, then
+go to System Settings, choose Privacy & Security, and click Open Anyway.
+Apple explains this option at the link below.
+
+https://support.apple.com/en-us/102445
+
+CONNECT YOUR AI ACCOUNTS
+
+Open the gear icon in AI Usage and choose Providers.
+
+• ChatGPT, Claude, and Gemini. Click Open usage page for each service you use,
+  sign in with your own account in Chrome, then return to AI Usage and click
+  Refresh. The ChatGPT card shows the allowance reported by Codex. If Gemini
+  stays stale, use Reconnect Gemini and complete any Google prompt in Chrome.
+• If ChatGPT still asks you to sign in, use Get the Codex app in Providers, or
+  install the official Codex command-line app and run codex login.
+  https://developers.openai.com/codex/cli
+• Other services. Click Add Provider, search for the name, and add it. Follow
+  its Provider setup guide if a sign-in or other setup is needed.
+
+If Gemini says Chrome access is required, open Settings, choose Providers,
+and use Choose Chrome Folder under Gemini. If you have multiple Google
+accounts signed in, double-check that the readings match your subscription.
+
+Choose Show on dashboard and Show in menu bar separately for each provider.
+You can open the menu bar panel from the pie chart near your Mac's clock.
+
+To arrange the dashboard, open Settings and choose Layout. Set the number of
+columns, use Tight spacing, or choose a width and detail level for each card.
+Move Up and Move Down control the order.

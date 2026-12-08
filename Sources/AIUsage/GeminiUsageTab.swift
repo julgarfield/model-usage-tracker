@@ -7,7 +7,7 @@ struct GeminiUsageTab {
 
     static func open() -> Self? {
         let workspace = NSWorkspace.shared
-        let usagePage = Provider.gemini.accountPage
+        guard let usagePage = Provider.gemini.accountPage else { return nil }
         let chromeID = "com.google.Chrome"
         let profile = Bundle.main.object(forInfoDictionaryKey: "AIUsageGeminiChromeProfile") as? String
         let slot = Bundle.main.object(forInfoDictionaryKey: "AIUsageGeminiAccountSlot") as? Int ?? 0

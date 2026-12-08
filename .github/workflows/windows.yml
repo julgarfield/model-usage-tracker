@@ -1,0 +1,56 @@
+name: Windows app
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["Windows/**", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["Windows/**", ".github/workflows/windows.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.404"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Select Rust
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-msvc
+          rustup override set 1.100.1
+      - name: Test quota parsing and preferences
+        run: dotnet run --project Windows/Tests -c Release
+      - name: Package Windows app
+        run: python Windows/package.py
+      - name: Launch packaged app on Windows
+        shell: pwsh
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP "AI Usage package test"
+          $report = Join-Path $env:RUNNER_TEMP "ai-usage-windows-smoke.txt"
+          Expand-Archive dist/AI-Usage-Windows-x64.zip -DestinationPath $destination
+          $app = Join-Path $destination "AI Usage/AI Usage.exe"
+          $process = Start-Process -FilePath $app -ArgumentList @("--smoke-test", ('"{0}"' -f $report)) -PassThru
+          if (!$process.WaitForExit(90000)) {
+            Stop-Process -Id $process.Id -Force
+            throw "AI Usage smoke test timed out."
+          }
+          if (Test-Path $report) { Get-Content $report }
+          if ($process.ExitCode -ne 0 -or !(Test-Path $report)) {
+            throw "AI Usage smoke test failed."
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Usage-Windows-x64
+          path: |
+            dist/AI-Usage-Windows-x64.zip
+            dist/AI-Usage-Windows-x64.zip.sha256

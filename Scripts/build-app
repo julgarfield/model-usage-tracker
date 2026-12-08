@@ -3,11 +3,35 @@ set -eu
 cd "$(dirname "$0")/.."
 
 configuration=${CONFIGURATION:-release}
-signing_identity=${AIUSAGE_SIGNING_IDENTITY:-}
-if [ -z "$signing_identity" ] && [ -f .tools/signing-identity ]; then
-    signing_identity=$(cat .tools/signing-identity)
-fi
-gemini_account=.tools/gemini-account.json
+arm_dependency=.tools/codexbar-0.85.0
+intel_dependency=.tools/codexbar-0.85.0-x86_64
+case "${1:-}" in
+    --distribution)
+        test -x "$arm_dependency/CodexBarCLI" && test -x "$intel_dependency/CodexBarCLI" || {
+            echo "Run Scripts/setup-codexbar --universal before a distribution build." >&2
+            exit 1
+        }
+        distribution=true
+        destination="dist/distribution/AI Usage.app"
+        dependency=$arm_dependency
+        signing_identity=-
+        gemini_account=
+        set -- --arch arm64 --arch x86_64 --scratch-path .build/distribution
+        ;;
+    "")
+        distribution=false
+        destination="dist/AI Usage.app"
+        dependency=$arm_dependency
+        if [ "$(uname -m)" = x86_64 ]; then dependency=$intel_dependency; fi
+        signing_identity=${AIUSAGE_SIGNING_IDENTITY:-}
+        if [ -z "$signing_identity" ] && [ -f .tools/signing-identity ]; then
+            signing_identity=$(cat .tools/signing-identity)
+        fi
+        gemini_account=.tools/gemini-account.json
+        set --
+        ;;
+    *) echo "Usage: $0 [--distribution]" >&2; exit 1 ;;
+esac
 if [ -f "$gemini_account" ]; then
     gemini_profile=$(/usr/bin/plutil -extract profile raw "$gemini_account")
     gemini_slot=$(/usr/bin/plutil -extract slot raw "$gemini_account")
@@ -21,14 +45,14 @@ if [ -f "$gemini_account" ]; then
         echo "Check the Gemini Chrome profile, Google account slot, and email in $gemini_account." >&2
         exit 1
     fi
-    if [ ! -x .tools/codexbar-0.85.0/CodexBarCLI ]; then
+    if [ ! -x "$dependency/CodexBarCLI" ]; then
         echo "Run make setup to enable the Gemini Chrome profile." >&2
         exit 1
     fi
 fi
-swift build --disable-sandbox -c "$configuration" --product AIUsage
-bin=$(swift build --disable-sandbox -c "$configuration" --show-bin-path)
-mkdir -p dist
+swift build --disable-sandbox "$@" -c "$configuration" --product AIUsage
+bin=$(swift build --disable-sandbox "$@" -c "$configuration" --show-bin-path)
+mkdir -p "$(dirname "$destination")"
 stage=$(mktemp -d dist/stage.XXXXXX)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 app="$stage/AI Usage.app"
@@ -38,10 +62,24 @@ cp "$bin/AIUsage" "$contents/MacOS/"
 cp Resources/Info.plist "$contents/"
 cp Resources/AppIcon.icns Resources/CodexBar-LICENSE Resources/Marks/*.png "$contents/Resources/"
 
-dependency=.tools/codexbar-0.85.0
 if [ -x "$dependency/CodexBarCLI" ]; then
     mkdir "$contents/Resources/CodexBar"
-    cp "$dependency/CodexBarCLI" "$contents/Resources/CodexBar/"
+    cli="$contents/Resources/CodexBar/CodexBarCLI"
+    if [ "$distribution" = true ]; then
+        # The architecture-specific releases must use the same runtime resources.
+        diff -qr "$dependency/CodexBar_CodexBarCore.bundle" "$intel_dependency/CodexBar_CodexBarCore.bundle"
+        diff -q "$dependency/THIRD_PARTY_NOTICES" "$intel_dependency/THIRD_PARTY_NOTICES"
+        /usr/bin/lipo -create "$dependency/CodexBarCLI" "$intel_dependency/CodexBarCLI" -output "$cli"
+        for binary in "$contents/MacOS/AIUsage" "$cli"; do
+            case "$(/usr/bin/lipo -archs "$binary")" in
+                "x86_64 arm64"|"arm64 x86_64") ;;
+                *) echo "Expected an Intel and Apple silicon build of $binary." >&2; exit 1 ;;
+            esac
+        done
+        codesign --force --sign - "$cli"
+    else
+        cp "$dependency/CodexBarCLI" "$cli"
+    fi
     cp -R "$dependency/CodexBar_CodexBarCore.bundle" "$contents/Resources/CodexBar/"
     # Backport the Gemini web session fix from CodexBar PR #5270 for v0.85.0.
     gemini_plugin="$contents/Resources/CodexBar/CodexBar_CodexBarCore.bundle/Contents/Resources/gemini-web.js"
@@ -59,7 +97,7 @@ if [ -x "$dependency/CodexBarCLI" ]; then
 fi
 
 codesign --force --sign "${signing_identity:--}" "$app"
-codesign --verify --strict "$app"
-rm -rf "dist/AI Usage.app"
-mv "$app" "dist/AI Usage.app"
-echo "Built dist/AI Usage.app"
+codesign --verify --deep --strict "$app"
+rm -rf "$destination"
+mv "$app" "$destination"
+echo "Built $destination"

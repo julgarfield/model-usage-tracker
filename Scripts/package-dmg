@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+./Scripts/setup-codexbar --universal
+./Scripts/build-app --distribution
+
+stage=$(mktemp -d dist/dmg.XXXXXX)
+trap 'rm -rf "$stage"' EXIT HUP INT TERM
+mkdir "$stage/volume"
+ditto "dist/distribution/AI Usage.app" "$stage/volume/AI Usage.app"
+cp "Resources/Start Here.txt" "$stage/volume/"
+ln -s /Applications "$stage/volume/Applications"
+
+image="dist/AI-Usage-macOS.dmg"
+hdiutil create -quiet -srcfolder "$stage/volume" -volname "AI Usage" -fs HFS+ -format UDZO "$stage/AI-Usage-macOS.dmg"
+hdiutil verify -quiet "$stage/AI-Usage-macOS.dmg"
+mv "$stage/AI-Usage-macOS.dmg" "$image"
+(cd dist && shasum -a 256 AI-Usage-macOS.dmg > AI-Usage-macOS.dmg.sha256)
+echo "Built $image"

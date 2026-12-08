@@ -6,6 +6,17 @@ import UsageCore
 
 @MainActor
 final class Preferences: ObservableObject {
+    struct Placement: Codable, Identifiable {
+        let option: ProviderOption
+        var dashboard = true
+        var menuBar = true
+        var cardWidth: CardWidth?
+        var cardDetail: CardDetail?
+
+        var id: Provider { option.id }
+        var isVisible: Bool { dashboard || menuBar }
+    }
+
     enum Appearance: String, CaseIterable, Identifiable {
         case system = "System", light = "Light", dark = "Dark"
         var id: Self { self }
@@ -19,13 +30,18 @@ final class Preferences: ObservableObject {
     }
 
     static let intervals = [1, 2, 5, 10, 15, 30, 60]
+    static let columnChoices = [0, 1, 2, 3, 4]
     private let defaults = UserDefaults.standard
     @Published var interval = 5 { didSet { defaults.set(interval, forKey: "interval") } }
     @Published var remaining = false { didSet { defaults.set(remaining, forKey: "remaining") } }
     @Published var menuOnly = false { didSet { defaults.set(menuOnly, forKey: "menuOnly") } }
     @Published var floating = false { didSet { defaults.set(floating, forKey: "floating") } }
     @Published var appearance = Appearance.system { didSet { defaults.set(appearance.rawValue, forKey: "appearance") } }
-    @Published private var disabled: Set<Provider> = []
+    @Published var dashboardColumns = 0 { didSet { defaults.set(dashboardColumns, forKey: "dashboardColumns") } }
+    @Published var tightSpacing = false { didSet { defaults.set(tightSpacing, forKey: "dashboardTightSpacing") } }
+    @Published private(set) var providers: [Placement] = [] {
+        didSet { defaults.set(try? JSONEncoder().encode(providers), forKey: "providerPlacements") }
+    }
     @Published private(set) var login = false
     @Published private(set) var loginMessage: String?
 
@@ -35,16 +51,56 @@ final class Preferences: ObservableObject {
         remaining = defaults.bool(forKey: "remaining")
         menuOnly = defaults.bool(forKey: "menuOnly")
         floating = defaults.bool(forKey: "floating")
+        let columns = defaults.integer(forKey: "dashboardColumns")
+        if Self.columnChoices.contains(columns) { dashboardColumns = columns }
+        tightSpacing = defaults.bool(forKey: "dashboardTightSpacing")
         appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
-        disabled = Set((defaults.stringArray(forKey: "disabled") ?? []).compactMap(Provider.init(rawValue:)))
+        if let data = defaults.data(forKey: "providerPlacements"),
+           let placements = try? JSONDecoder().decode([Placement].self, from: data) {
+            providers = placements
+        } else {
+            let disabled = Set(defaults.stringArray(forKey: "disabled") ?? [])
+            providers = ProviderOption.builtIns.map { option in
+                let visible = !disabled.contains(option.id.rawValue)
+                return Placement(option: option, dashboard: visible, menuBar: visible)
+            }
+        }
         syncLogin()
     }
 
-    func isEnabled(_ provider: Provider) -> Bool { !disabled.contains(provider) }
+    func isEnabled(_ provider: Provider) -> Bool {
+        providers.contains { $0.id == provider && $0.isVisible }
+    }
 
-    func setEnabled(_ provider: Provider, enabled: Bool) {
-        if enabled { disabled.remove(provider) } else { disabled.insert(provider) }
-        defaults.set(disabled.map(\.rawValue), forKey: "disabled")
+    func add(_ option: ProviderOption) {
+        guard !providers.contains(where: { $0.id == option.id }) else { return }
+        providers.append(Placement(option: option))
+    }
+
+    func remove(_ provider: Provider) {
+        providers.removeAll { $0.id == provider }
+    }
+
+    func setPlacement<Value>(_ provider: Provider, at keyPath: WritableKeyPath<Placement, Value>, to value: Value) {
+        guard let index = providers.firstIndex(where: { $0.id == provider }) else { return }
+        providers[index][keyPath: keyPath] = value
+    }
+
+    func moveProvider(_ provider: Provider, by offset: Int) {
+        guard let index = providers.firstIndex(where: { $0.id == provider }),
+              providers.indices.contains(index + offset) else { return }
+        providers.swapAt(index, index + offset)
+    }
+
+    func resetLayout() {
+        dashboardColumns = 0
+        tightSpacing = false
+        providers = providers.map { placement in
+            var placement = placement
+            placement.cardWidth = nil
+            placement.cardDetail = nil
+            return placement
+        }
     }
 
     func setLogin(_ enabled: Bool) {

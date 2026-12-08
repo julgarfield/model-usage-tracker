@@ -3,25 +3,41 @@ set -eu
 cd "$(dirname "$0")/.."
 
 version=0.85.0
-case "$(uname -m)" in
-    arm64) checksum=741c2d6f18c895b1c2ccf79893f287deac1d62ececb31f5a338473eb1e69f308 ;;
-    *) echo "This setup script targets Apple Silicon. Install CodexBar separately on Intel." >&2; exit 1 ;;
-esac
-archive="CodexBarCLI-v$version-macos-arm64.tar.gz"
-destination=".tools/codexbar-$version"
-if [ -x "$destination/CodexBarCLI" ]; then
-    echo "CodexBar $version is ready in $destination."
-    exit
-fi
 
-mkdir -p .tools
-work=$(mktemp -d .tools/download.XXXXXX)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
-curl --fail --silent --show-error --location --retry 2 \
-    "https://github.com/steipete/CodexBar/releases/download/v$version/$archive" -o "$work/$archive"
-(cd "$work" && printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c -)
-mkdir "$work/unpacked"
-tar -xzf "$work/$archive" -C "$work/unpacked"
-test -x "$work/unpacked/CodexBarCLI"
-mv "$work/unpacked" "$destination"
-echo "CodexBar $version is ready. Run make run or make install to include it."
+install_cli() (
+    architecture=$1
+    case "$architecture" in
+        arm64)
+            checksum=741c2d6f18c895b1c2ccf79893f287deac1d62ececb31f5a338473eb1e69f308
+            destination=".tools/codexbar-$version"
+            ;;
+        x86_64)
+            checksum=d97ab99c5195d963a3385e3ca8c6e3f3bba846bf4b80fa70dd67f58bc9fc6abe
+            destination=".tools/codexbar-$version-x86_64"
+            ;;
+        *) echo "Unsupported Mac architecture: $architecture" >&2; exit 1 ;;
+    esac
+    if [ -x "$destination/CodexBarCLI" ]; then
+        echo "CodexBar $version ($architecture) is ready in $destination."
+        exit
+    fi
+
+    archive="CodexBarCLI-v$version-macos-$architecture.tar.gz"
+    mkdir -p .tools
+    work=$(mktemp -d .tools/download.XXXXXX)
+    trap 'rm -rf "$work"' EXIT HUP INT TERM
+    curl --fail --silent --show-error --location --retry 2 \
+        "https://github.com/steipete/CodexBar/releases/download/v$version/$archive" -o "$work/$archive"
+    (cd "$work" && printf '%s  %s\n' "$checksum" "$archive" | shasum -a 256 -c -)
+    mkdir "$work/unpacked"
+    tar -xzf "$work/$archive" -C "$work/unpacked"
+    test -x "$work/unpacked/CodexBarCLI"
+    mv "$work/unpacked" "$destination"
+    echo "CodexBar $version ($architecture) is ready in $destination."
+)
+
+case "${1:-}" in
+    --universal) install_cli arm64; install_cli x86_64 ;;
+    "") install_cli "$(uname -m)" ;;
+    *) echo "Usage: $0 [--universal]" >&2; exit 1 ;;
+esac

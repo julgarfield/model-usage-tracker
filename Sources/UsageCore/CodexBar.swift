@@ -2,6 +2,9 @@ import Foundation
 
 public struct CodexBar: UsageProviding {
     public static let releasePage = URL(string: "https://github.com/steipete/CodexBar/releases")!
+    public static let providerGuide = URL(string: "https://github.com/steipete/CodexBar/blob/v0.85.0/docs/providers.md")!
+    // These integrations can send a model request while checking limits.
+    private static let providersWithInferenceProbes: Set<String> = ["azureopenai", "doubao"]
     private let executable: URL?
 
     public init(executable: URL? = Self.locate()) {
@@ -25,9 +28,14 @@ public struct CodexBar: UsageProviding {
     public func fetch(_ provider: Provider) async throws -> UsageSnapshot {
         // Recheck discovery so installing an external copy does not require relaunch.
         guard let url = executable ?? Self.locate() else { throw UsageIssue.missingCLI }
+        guard !Self.providersWithInferenceProbes.contains(provider.rawValue) else { throw UsageIssue.unavailable }
         switch provider {
         case .codex:
-            return try await Self.fetch(provider, source: "oauth", using: url)
+            do {
+                return try await Self.fetch(provider, source: "oauth", using: url)
+            } catch let issue as UsageIssue where [.authentication, .unavailable].contains(issue) {
+                return try await Self.fetch(provider, source: "web", using: url)
+            }
         case .claude:
             do {
                 return try await Self.fetch(provider, source: "oauth", using: url)
@@ -41,7 +49,29 @@ public struct CodexBar: UsageProviding {
             }
         case .gemini:
             return try await Self.fetch(provider, source: "web", using: url)
+        default:
+            return try await Self.fetch(provider, source: nil, using: url)
         }
+    }
+
+    public func listProviders() async throws -> [ProviderOption] {
+        guard let url = executable ?? Self.locate() else { throw UsageIssue.missingCLI }
+        let data = try await Self.run(url, arguments: ["config", "providers", "--format", "json"],
+                                      environment: ProcessInfo.processInfo.environment)
+        struct Entry: Decodable {
+            let provider: String
+            let displayName: String
+        }
+        guard let entries = try? JSONDecoder().decode([Entry].self, from: data) else {
+            throw UsageIssue.invalidResponse
+        }
+        var seen = Set<Provider>()
+        return entries.compactMap { entry in
+            guard let provider = Provider(rawValue: entry.provider), seen.insert(provider).inserted,
+                  !Self.providersWithInferenceProbes.contains(provider.rawValue) else { return nil }
+            let name = Provider.builtIns.contains(provider) ? provider.name : entry.displayName
+            return ProviderOption(id: provider, name: name)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private static func fetchClaudeCode(using url: URL) async throws -> UsageSnapshot {
@@ -57,7 +87,7 @@ public struct CodexBar: UsageProviding {
         return snapshot
     }
 
-    private static func fetch(_ provider: Provider, source: String, using url: URL) async throws -> UsageSnapshot {
+    private static func fetch(_ provider: Provider, source: String?, using url: URL) async throws -> UsageSnapshot {
         try Task.checkCancellation()
         var environment = ProcessInfo.processInfo.environment
         if provider == .gemini, let resources = Bundle.main.resourceURL,
@@ -65,10 +95,10 @@ public struct CodexBar: UsageProviding {
            let config = Bundle.main.url(forResource: "GeminiBrowserConfig", withExtension: "json") {
             environment["CODEXBAR_CONFIG"] = config.path
         }
-        let data = try await run(url, arguments: [
-            "usage", "--provider", provider.rawValue, "--source", source,
-            "--json-only", "--log-level", "error", "--web-timeout", "12",
-        ], environment: environment)
+        var arguments = ["usage", "--provider", provider.rawValue]
+        if let source { arguments += ["--source", source] }
+        arguments += ["--json-only", "--log-level", "error", "--web-timeout", "12"]
+        let data = try await run(url, arguments: arguments, environment: environment)
         try Task.checkCancellation()
         return try parse(data, for: provider)
     }
@@ -140,12 +170,15 @@ public struct CodexBar: UsageProviding {
             throw UsageIssue.invalidResponse
         }
         if let error = entry.error { throw issue(from: error.message) }
-        let acceptedSources: Set<String> = switch provider {
-        case .codex: ["oauth"]
+        let acceptedSources: Set<String>? = switch provider {
+        case .codex: ["oauth", "openai-web"]
         case .claude: ["oauth", "claude", "cli", "web"]
         case .gemini: ["gemini app"]
+        default: nil
         }
-        guard acceptedSources.contains(entry.source.lowercased()) else { throw UsageIssue.invalidResponse }
+        if let acceptedSources, !acceptedSources.contains(entry.source.lowercased()) {
+            throw UsageIssue.invalidResponse
+        }
         guard let usage = entry.usage else { throw UsageIssue.unavailable }
 
         let slots: [(String, RawWindow?, String?, String)] = [
@@ -153,11 +186,13 @@ public struct CodexBar: UsageProviding {
             ("secondary", usage.secondary, entry.rateWindowLabels?.secondary, "Second window"),
             ("tertiary", usage.tertiary, entry.rateWindowLabels?.tertiary, "Additional quota"),
         ]
+        let preferTitle = acceptedSources == nil
         var windows = slots.compactMap { id, raw, label, fallback in
-            raw?.normalized(id: id, label: label, fallback: fallback)
+            raw?.normalized(id: id, label: label, fallback: fallback, preferTitle: preferTitle)
         }
         for (index, extra) in (usage.extraRateWindows ?? []).enumerated() where extra.usageKnown != false {
-            if let window = extra.window.normalized(id: "extra-\(index)", label: extra.title, fallback: "Additional quota") {
+            if let window = extra.window.normalized(id: "extra-\(index)", label: extra.title, fallback: "Additional quota",
+                                                    preferTitle: true) {
                 windows.append(window)
             }
         }
@@ -241,12 +276,12 @@ private struct RawWindow: Decodable {
     let resetsAt: Date?
     let isSyntheticPlaceholder: Bool?
 
-    func normalized(id: String, label: String?, fallback: String) -> UsageWindow? {
+    func normalized(id: String, label: String?, fallback: String, preferTitle: Bool) -> UsageWindow? {
         guard isSyntheticPlaceholder != true, let usedPercent, usedPercent.isFinite, usedPercent >= 0 else { return nil }
         let minutes = windowMinutes.flatMap { $0 > 0 ? $0 : nil }
         let title = title ?? label ?? fallback
         let display: String
-        if id.hasPrefix("extra") || id == "tertiary", title != fallback {
+        if (preferTitle || id == "tertiary"), title != fallback {
             display = title
         } else {
             switch minutes {
