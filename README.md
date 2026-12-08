@@ -2,8 +2,10 @@
 
 A desktop app for checking how much of your AI usage allowance you’ve used and when it resets. Use the dashboard, the macOS menu bar, or the Windows system tray.
 
-- [Install on a Mac](#install-on-a-mac) with **AI-Usage-macOS.dmg**.
-- [Install on Windows](#install-on-windows) with **AI-Usage-Windows-x64.zip**.
+- [Download for Mac](https://github.com/julgarfield/model-usage-tracker/releases/latest/download/AI-Usage-macOS.dmg) · [Mac installation guide](#install-on-a-mac)
+- [Download for Windows](https://github.com/julgarfield/model-usage-tracker/releases/latest/download/AI-Usage-Windows-x64.zip) · [Windows installation guide](#install-on-windows)
+
+You can download either installer without a GitHub account. [Releases and checksums](https://github.com/julgarfield/model-usage-tracker/releases/latest)
 
 ## Install on a Mac
 
