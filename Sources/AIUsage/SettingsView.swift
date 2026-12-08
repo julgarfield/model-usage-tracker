@@ -217,7 +217,11 @@ private struct AddProviderView: View {
         .padding()
         .frame(width: 440, height: 375)
         .task {
-            do { catalog = try await CodexBar().listProviders() }
+            // Built-ins first (Antigravity isn't a CodexBar provider), then CodexBar's.
+            do {
+                let listed = try await CodexBar().listProviders()
+                catalog = ProviderOption.builtIns + listed.filter { o in !ProviderOption.builtIns.contains { $0.id == o.id } }
+            }
             catch { issue = error as? UsageIssue ?? .invalidResponse }
             loading = false
         }

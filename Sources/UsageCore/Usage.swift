@@ -5,7 +5,9 @@ public struct Provider: RawRepresentable, Codable, Hashable, Identifiable, Senda
     public static let codex = Self(rawValue: "codex")!
     public static let claude = Self(rawValue: "claude")!
     public static let gemini = Self(rawValue: "gemini")!
-    public static let builtIns: [Self] = [.codex, .claude, .gemini]
+    /// Antigravity's "Gemini Models" quota: a separate allowance from the Gemini app.
+    public static let antigravity = Self(rawValue: "antigravity")!
+    public static let builtIns: [Self] = [.codex, .claude, .gemini, .antigravity]
 
     public init?(rawValue: String) {
         guard rawValue.range(of: #"^[a-z0-9][a-z0-9_-]{0,63}$"#, options: .regularExpression) != nil,
@@ -19,6 +21,7 @@ public struct Provider: RawRepresentable, Codable, Hashable, Identifiable, Senda
         case .codex: "ChatGPT"
         case .claude: "Claude"
         case .gemini: "Gemini"
+        case .antigravity: "Antigravity"
         default: rawValue
         }
     }
@@ -28,6 +31,7 @@ public struct Provider: RawRepresentable, Codable, Hashable, Identifiable, Senda
         case .codex: "Codex-reported allowance"
         case .claude: "Claude & Claude Code"
         case .gemini: "Gemini consumer app"
+        case .antigravity: "Antigravity's Gemini Models quota (separate from the Gemini app)"
         default: "CodexBar-reported usage"
         }
     }
@@ -46,6 +50,7 @@ public struct Provider: RawRepresentable, Codable, Hashable, Identifiable, Senda
         case .codex: "Open the usage page and sign in with your ChatGPT account. If the browser connection is unavailable, sign in to Codex."
         case .claude: "Open the usage page and sign in to Claude. If you use Claude Code, its sign-in also works."
         case .gemini: "Open the usage page and sign in with your Google AI account. Then refresh AI Usage."
+        case .antigravity: "Install Antigravity's command-line tool (agy) and sign in. AI Usage reads its quota report, which makes no model request."
         default: "Follow the CodexBar setup guide for this provider, then refresh AI Usage."
         }
     }
@@ -114,11 +119,12 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
 }
 
 public enum UsageIssue: Error, Equatable, Sendable {
-    case missingCLI, authentication, chromeProfileAccess, geminiBrowserVerification, rateLimited, offline, timeout, invalidResponse, unavailable
+    case missingCLI, antigravityCLI, authentication, chromeProfileAccess, geminiBrowserVerification, rateLimited, offline, timeout, invalidResponse, unavailable
 
     public var title: String {
         switch self {
         case .missingCLI: "CodexBar required"
+        case .antigravityCLI: "Antigravity CLI required"
         case .authentication: "Sign-in required"
         case .chromeProfileAccess: "Chrome access required"
         case .geminiBrowserVerification: "Google verification required"
@@ -133,6 +139,7 @@ public enum UsageIssue: Error, Equatable, Sendable {
     public func detail(for provider: Provider) -> String {
         switch self {
         case .missingCLI: "Run make setup, then rebuild and reopen AI Usage, or install CodexBar."
+        case .antigravityCLI: provider.setup
         case .authentication: provider.setup
         case .chromeProfileAccess: "In AI Usage Settings → Providers, choose the Chrome folder to allow Gemini refreshes."
         case .geminiBrowserVerification: "Google blocked this refresh. You can still check usage in your signed-in Chrome tab."

@@ -61,7 +61,8 @@ final class Preferences: ObservableObject {
         } else {
             let disabled = Set(defaults.stringArray(forKey: "disabled") ?? [])
             providers = ProviderOption.builtIns.map { option in
-                let visible = !disabled.contains(option.id.rawValue)
+                // Antigravity only where its CLI is installed.
+                let visible = !disabled.contains(option.id.rawValue) && (option.id != .antigravity || AntigravityCLI.locate() != nil)
                 return Placement(option: option, dashboard: visible, menuBar: visible)
             }
         }

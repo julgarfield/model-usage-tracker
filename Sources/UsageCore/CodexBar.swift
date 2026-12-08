@@ -103,7 +103,7 @@ public struct CodexBar: UsageProviding {
         return try parse(data, for: provider)
     }
 
-    private static func run(_ url: URL, arguments: [String], environment: [String: String]) async throws -> Data {
+    static func run(_ url: URL, arguments: [String], environment: [String: String]) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()

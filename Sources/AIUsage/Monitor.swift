@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import notify
 import UsageCore
 
 @MainActor
@@ -22,11 +23,15 @@ final class Monitor: ObservableObject {
     private var backoff: [Provider: (count: Int, until: Date)] = [:]
     private var snapshots: [Provider: UsageSnapshot]
 
-    init(settings: Preferences, backend: any UsageProviding = CodexBar()) {
+    private let statusURL: URL
+    private var refreshObserver: NSObjectProtocol?
+
+    init(settings: Preferences, backend: any UsageProviding = RoutedUsage()) {
         self.settings = settings
         self.backend = backend
         let directory = URL.applicationSupportDirectory.appending(path: "AI Usage", directoryHint: .isDirectory)
         let cache = UsageCache(url: directory.appending(path: "usage-v1.json"))
+        statusURL = directory.appending(path: "status-v1.json")
         self.cache = cache
         snapshots = cache.load()
         readings = snapshots.mapValues { Reading(snapshot: $0, stale: true) }
@@ -37,6 +42,26 @@ final class Monitor: ObservableObject {
     func start() {
         reschedule()
         refresh()
+        // Other apps (Flow) may ask for a refresh instead of fetching themselves.
+        // Same rules as a scheduled refresh: backoff is respected.
+        refreshObserver = DistributedNotificationCenter.default().addObserver(forName: Notification.Name(UsageStatus.refreshRequest), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh(manual: false) }
+        }
+    }
+
+    /// Writes status-v1.json and tells readers something changed.
+    private func publishStatus() {
+        var providers: [String: UsageStatus.ProviderStatus] = [:]
+        for (provider, reading) in readings {
+            let state = reading.pending ? "pending" : reading.issue != nil ? (reading.snapshot != nil ? "stale" : "failing") : (reading.stale ? "stale" : "fresh")
+            providers[provider.rawValue] = .init(state: state, issue: reading.issue.map { "\($0)" }, lastSuccess: snapshots[provider]?.updated,
+                                                 nextAttempt: backoff[provider]?.until)
+        }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        let status = UsageStatus(writer: .init(pid: ProcessInfo.processInfo.processIdentifier, version: version, interval: settings.interval, lastAttempt: .now),
+                                 providers: providers)
+        try? status.save(to: statusURL)
+        notify_post(UsageStatus.updatedNotification)
     }
 
     func reschedule() {
@@ -115,6 +140,7 @@ final class Monitor: ObservableObject {
                 backoff[provider] = (count, Date.now.addingTimeInterval(Double(delay)))
                 readings[provider] = Reading(snapshot: snapshots[provider], issue: issue, stale: snapshots[provider] != nil)
             }
+            publishStatus()
         }
         inFlight[provider] = task
         return task
