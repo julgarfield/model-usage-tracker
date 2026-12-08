@@ -57,7 +57,7 @@ final class Preferences: ObservableObject {
         appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         if let data = defaults.data(forKey: "providerPlacements"),
            let placements = try? JSONDecoder().decode([Placement].self, from: data) {
-            providers = placements
+            providers = Self.addingNewBuiltIns(to: placements, defaults: defaults)
         } else {
             let disabled = Set(defaults.stringArray(forKey: "disabled") ?? [])
             providers = ProviderOption.builtIns.map { option in
@@ -67,6 +67,23 @@ final class Preferences: ObservableObject {
             }
         }
         syncLogin()
+    }
+
+    /// Built-in providers added after a setup was saved (Antigravity) are
+    /// added once, so existing setups get them without a trip to Settings;
+    /// one the user removes later isn't added back.
+    static func addingNewBuiltIns(to placements: [Placement], defaults: UserDefaults,
+                                  antigravityInstalled: () -> Bool = { AntigravityCLI.locate() != nil }) -> [Placement] {
+        var offered = Set(defaults.stringArray(forKey: "offeredBuiltIns") ?? [])
+        var result = placements
+        for option in ProviderOption.builtIns where !offered.contains(option.id.rawValue) {
+            offered.insert(option.id.rawValue)
+            guard !result.contains(where: { $0.id == option.id }) else { continue }
+            let visible = option.id != .antigravity || antigravityInstalled()
+            result.append(Placement(option: option, dashboard: visible, menuBar: visible))
+        }
+        defaults.set(offered.sorted(), forKey: "offeredBuiltIns")
+        return result
     }
 
     func isEnabled(_ provider: Provider) -> Bool {
