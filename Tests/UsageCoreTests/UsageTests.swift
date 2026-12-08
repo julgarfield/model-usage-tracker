@@ -118,6 +118,7 @@ struct UsageTests {
         ("Request timed out", UsageIssue.timeout),
         ("Unable to parse provider response", UsageIssue.invalidResponse),
         ("Cannot read Chrome's profile. Check Files & Folders access.", UsageIssue.chromeProfileAccess),
+        ("Google requires browser verification for Gemini usage.", UsageIssue.geminiBrowserVerification),
     ])
     func mapsErrorsToFixedMessages(message: String, issue: UsageIssue) {
         let raw = Data("""

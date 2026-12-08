@@ -185,6 +185,7 @@ public struct CodexBar: UsageProviding {
         let message = message.lowercased()
         func mentions(_ terms: [String]) -> Bool { terms.contains(where: message.contains) }
         if message.contains("cannot read chrome") && message.contains("files & folders") { return .chromeProfileAccess }
+        if message.contains("google requires browser verification") { return .geminiBrowserVerification }
         if mentions(["429", "rate limit", "too many requests"]) { return .rateLimited }
         if mentions(["timed out", "timeout"]) { return .timeout }
         if mentions(["offline", "internet connection", "network", "could not connect", "could not find the server"]) { return .offline }

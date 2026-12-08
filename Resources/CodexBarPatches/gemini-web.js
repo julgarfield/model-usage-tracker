@@ -22,6 +22,14 @@ defineProvider({
     };
     // Normalize object reads; required fields are validated where they are consumed.
     const object = (value) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
+    const redirectLocation = (response) => [301, 302, 303, 307, 308].includes(response.status)
+      ? response.headers.location || ""
+      : "";
+    const checkBrowserVerification = (location) => {
+      if (/^https:\/\/(?:www\.)?google\.com\/sorry(?:\/|[?#]|$)/i.test(location)) {
+        throw ctx.fail.providerUnavailable("Google requires browser verification for Gemini usage.");
+      }
+    };
     let attempted = false;
     for await (const session of ctx.browser.sessions(domain)) {
       if (account && session.source !== `Chrome ${account.profile}`) continue;
@@ -29,6 +37,7 @@ defineProvider({
       const accountPrefix = account?.slot ? `/u/${account.slot}` : "";
       if (account) {
         const page = await ctx.http.get(`https://${domain}${accountPrefix}/usage`, { cookieSession: session.id });
+        checkBrowserVerification(redirectLocation(page));
         if (page.status === 429) throw ctx.fail.rateLimited("Gemini app usage is rate limited.");
         if (page.status >= 500) throw ctx.fail.providerUnavailable("Gemini app usage is temporarily unavailable.");
         const accountLabel = page.bodyText.match(/aria-label="Google Account:[^"]*"/i)?.[0];
@@ -47,12 +56,8 @@ defineProvider({
           headers: { Referer: `https://${domain}${prefix}/usage` },
           retryPolicy: "transientIdempotent",
         });
-        const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.location || "" : "";
-        if (/^https:\/\/(?:www\.)?google\.com\/sorry(?:\/|[?#]|$)/i.test(location)) {
-          throw ctx.fail.providerUnavailable(
-            "Google requires browser verification. Open gemini.google.com/usage in your signed-in browser, then refresh.",
-          );
-        }
+        const location = redirectLocation(response);
+        checkBrowserVerification(location);
         if (
           /^https:\/\/accounts\.google\.com(?:\/|$)/i.test(location) ||
           response.status === 401 ||

@@ -96,13 +96,14 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
 }
 
 public enum UsageIssue: Error, Equatable, Sendable {
-    case missingCLI, authentication, chromeProfileAccess, rateLimited, offline, timeout, invalidResponse, unavailable
+    case missingCLI, authentication, chromeProfileAccess, geminiBrowserVerification, rateLimited, offline, timeout, invalidResponse, unavailable
 
     public var title: String {
         switch self {
         case .missingCLI: "CodexBar required"
         case .authentication: "Sign-in required"
         case .chromeProfileAccess: "Chrome access required"
+        case .geminiBrowserVerification: "Google verification required"
         case .rateLimited: "Rate limited"
         case .offline: "Network unavailable"
         case .timeout: "Request timed out"
@@ -116,6 +117,7 @@ public enum UsageIssue: Error, Equatable, Sendable {
         case .missingCLI: "Run make setup, then rebuild and reopen AI Usage, or install CodexBar."
         case .authentication: provider.setup
         case .chromeProfileAccess: "In AI Usage Settings → Providers, choose the Chrome folder to allow Gemini refreshes."
+        case .geminiBrowserVerification: "Google blocked this refresh. You can still check usage in your signed-in Chrome tab."
         case .rateLimited: "The provider asked us to slow down. Automatic refresh will retry later."
         case .offline: "Check your internet connection, then refresh."
         case .timeout: "CodexBar took too long to respond. Try again when the connection is stable."

@@ -22,5 +22,7 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppDataUsageDescription</key>
     <string>AI Usage reads the browser session for your selected Gemini account to show your usage limits.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>AI Usage closes the Chrome tab it opened to reconnect Gemini after usage refreshes successfully.</string>
 </dict>
 </plist>

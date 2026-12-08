@@ -50,6 +50,8 @@ if [ -x "$dependency/CodexBarCLI" ]; then
             Resources/CodexBarPatches/gemini-web.js > "$gemini_plugin"
         printf '%s\n' '{"version":1,"providers":[{"id":"gemini","enabled":true,"cookieSource":"auto"}]}' \
             > "$contents/Resources/GeminiBrowserConfig.json"
+        /usr/bin/plutil -insert AIUsageGeminiChromeProfile -string "$gemini_profile" "$contents/Info.plist"
+        /usr/bin/plutil -insert AIUsageGeminiAccountSlot -integer "$gemini_slot" "$contents/Info.plist"
     else
         cp Resources/CodexBarPatches/gemini-web.js "$gemini_plugin"
     fi

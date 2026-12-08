@@ -1,7 +1,9 @@
+import AppKit
 import SwiftUI
 import UsageCore
 
 struct Dashboard: View {
+    @State private var geminiPageFailedToOpen = false
     @ObservedObject var settings: Preferences
     @ObservedObject var monitor: Monitor
     let compact: Bool
@@ -34,7 +36,9 @@ struct Dashboard: View {
                             ProviderCard(
                                 provider: provider, reading: monitor.readings[provider],
                                 enabled: settings.isEnabled(provider), remaining: settings.remaining,
-                                compact: compact, stacked: stacked, now: timeline.date
+                                compact: compact, stacked: stacked, now: timeline.date,
+                                reconnectGemini: reconnectGemini,
+                                reconnectingGemini: monitor.isReconnectingGemini
                             )
                             .frame(maxWidth: .infinity)
                             if stacked && provider != Provider.allCases.last {
@@ -50,6 +54,19 @@ struct Dashboard: View {
             footer(stacked: stacked)
         }
         .background(.background)
+        .alert("Couldn’t open Gemini", isPresented: $geminiPageFailedToOpen) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Open Gemini’s usage page in your signed-in browser, then refresh AI Usage.")
+        }
+    }
+
+    private func reconnectGemini() {
+        guard let tab = GeminiUsageTab.open() else {
+            geminiPageFailedToOpen = true
+            return
+        }
+        monitor.retryGeminiAfterOpeningUsagePage(onSuccess: tab.close)
     }
 
     private func header(stacked: Bool) -> some View {
@@ -121,6 +138,8 @@ private struct ProviderCard: View {
     let compact: Bool
     let stacked: Bool
     let now: Date
+    let reconnectGemini: () -> Void
+    let reconnectingGemini: Bool
 
     private var small: Bool { compact || stacked }
     private var snapshot: UsageSnapshot? { enabled ? reading?.snapshot : nil }
@@ -178,6 +197,12 @@ private struct ProviderCard: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .help(snapshot.updated.formatted(date: .abbreviated, time: .standard))
+                }
+                if provider == .gemini {
+                    Button(reconnectingGemini ? "Retrying Gemini…" : "Reconnect Gemini", action: reconnectGemini)
+                        .controlSize(.small)
+                        .disabled(reconnectingGemini)
+                        .help("Open the Gemini usage page in your browser and retry the connection automatically.")
                 }
             } else {
                 Label("Disabled", systemImage: "pause.circle")
