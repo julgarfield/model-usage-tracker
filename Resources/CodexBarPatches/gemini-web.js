@@ -1,3 +1,31 @@
+function _nullishCoalesce(lhs, rhsFn) {
+  if (lhs != null) {
+    return lhs;
+  } else {
+    return rhsFn();
+  }
+}
+function _optionalChain(ops) {
+  let lastAccessLHS = undefined;
+  let value = ops[0];
+  let i = 1;
+  while (i < ops.length) {
+    const op = ops[i];
+    const fn = ops[i + 1];
+    i += 2;
+    if ((op === "optionalAccess" || op === "optionalCall") && value == null) {
+      return undefined;
+    }
+    if (op === "access" || op === "optionalAccess") {
+      lastAccessLHS = value;
+      value = fn(value);
+    } else if (op === "call" || op === "optionalCall") {
+      value = fn((...args) => value.call(lastAccessLHS, ...args));
+      lastAccessLHS = undefined;
+    }
+  }
+  return value;
+}
 defineProvider({
   id: "gemini",
   name: "Gemini app",
@@ -11,39 +39,73 @@ defineProvider({
     const account = null; // Replaced at build time when a Gemini account is configured.
     if (ctx.browser.availability(domain) === "off")
       throw ctx.fail.missingCredential("Gemini app cookies are disabled.");
-    // UsagePageQuery from the public UsagePageSurface bundle; separate from Gemini CLI quotas.
-    const signature = "2/dWbCvkVB0X16r9NPnxifeOAAqdCqMf0xeWvau9yPy7g=";
+    // UsagePageQuery from the public UsagePageSurface bundle; separate from Gemini CLI and Antigravity quotas.
+    const signature = "2/5lDNmBrHIZkSoin7wYb4bP/STTnKMgWgTsrorauoKeg=";
     const variables = JSON.stringify({
       g1Request: { entrypoints: ["GEMINI_USAGE_SETTINGS_UPGRADE_BANNER"] },
       workspaceRequest: { recommendationsForSurfaceRequests: [] },
+      includeUsageLimits: true,
     });
     const invalid = () => {
       throw ctx.fail.parseFailure("Gemini app usage response changed. Update CodexBar or report this.");
     };
     // Normalize object reads; required fields are validated where they are consumed.
     const object = (value) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
-    const redirectLocation = (response) => [301, 302, 303, 307, 308].includes(response.status)
-      ? response.headers.location || ""
-      : "";
+    const redirectLocation = (response) =>
+      [301, 302, 303, 307, 308].includes(response.status) ? response.headers.location || "" : "";
     const checkBrowserVerification = (location) => {
       if (/^https:\/\/(?:www\.)?google\.com\/sorry(?:\/|[?#]|$)/i.test(location)) {
-        throw ctx.fail.providerUnavailable("Google requires browser verification for Gemini usage.");
+        throw ctx.fail.providerUnavailable(
+          "Google requires browser verification for Gemini usage. Open gemini.google.com/usage in your signed-in browser, then refresh.",
+        );
       }
+    };
+    // Later @defer chunks can carry the usage field, so locate quota before choosing the response entry.
+    const locatedUsage = (viewer) => {
+      const fields = object(viewer);
+      const limits = fields.if_can_see_usage_limits;
+      if (limits !== null && typeof limits === "object" && !Array.isArray(limits)) {
+        const value = object(object(limits).rpcs).getUsageInfo;
+        if (value !== undefined) return { location: "nested", value };
+      }
+      const value = object(fields.rpcs).getUsageInfo;
+      return value === undefined ? undefined : { location: "legacy", value };
+    };
+    // A denied default account can report an explicitly null container with 7/16 errors under that path, so a
+    // deferred denial must be selectable before the plugin decides the reply is query drift.
+    const deniedNullContainer = (entry) => {
+      const viewer = object(object(entry.data).viewer);
+      const limits = viewer.if_can_see_usage_limits;
+      if (!Object.hasOwn(viewer, "if_can_see_usage_limits") || limits !== null) return false;
+      const errors = Array.isArray(entry.errors) ? entry.errors.map(object) : [];
+      const denied = errors.filter(
+        (error) =>
+          Array.isArray(error.path) && error.path[0] === "viewer" && error.path[1] === "if_can_see_usage_limits",
+      );
+      return (
+        denied.length > 0 &&
+        denied.every((error) => [7, 16].some((code) => code === object(object(error.extensions).status).code))
+      );
     };
     let attempted = false;
     for await (const session of ctx.browser.sessions(domain)) {
       if (account && session.source !== `Chrome ${account.profile}`) continue;
       attempted = true;
-      const accountPrefix = account?.slot ? `/u/${account.slot}` : "";
+      const accountPrefix = account && account.slot ? `/u/${account.slot}` : "";
       if (account) {
-        const page = await ctx.http.get(`https://${domain}${accountPrefix}/usage`, { cookieSession: session.id });
+        const page = await ctx.http.get(`https://${domain}${accountPrefix}/usage`, {
+          cookieSession: session.id,
+          retryPolicy: "transientIdempotent",
+        });
         checkBrowserVerification(redirectLocation(page));
         if (page.status === 429) throw ctx.fail.rateLimited("Gemini app usage is rate limited.");
         if (page.status >= 500) throw ctx.fail.providerUnavailable("Gemini app usage is temporarily unavailable.");
         const accountLabel = page.bodyText.match(/aria-label="Google Account:[^"]*"/i)?.[0];
         const email = accountLabel?.match(/\(([a-z0-9._%+-]+@[a-z0-9.-]+)\)"/i)?.[1];
         if (page.status !== 200 || email?.toLowerCase() !== account.email.toLowerCase()) {
-          throw ctx.fail.authenticationExpired("Sign in to the configured Google account in Chrome and check its account slot.");
+          throw ctx.fail.authenticationExpired(
+            "Sign in to the configured Google account in Chrome and check its account slot.",
+          );
         }
       }
       // A denied default account and a dead cookie have the same 7/16 response. Try this profile first.
@@ -76,16 +138,31 @@ defineProvider({
           return invalid();
         }
         if (!Array.isArray(results)) return invalid();
-        const entry = results.map(object).find((entry) => Object.hasOwn(object(entry.data), "viewer"));
-        if (!entry) return invalid();
+        const viewerEntries = results.map(object).filter((entry) => Object.hasOwn(object(entry.data), "viewer"));
+        if (viewerEntries.length === 0) return invalid();
+        const entry = _nullishCoalesce(
+          _nullishCoalesce(
+            viewerEntries.find((entry) => locatedUsage(object(entry.data).viewer) !== undefined),
+            () => viewerEntries.find((entry) => deniedNullContainer(entry)),
+          ),
+          () => viewerEntries[0],
+        );
         const viewer = object(entry.data).viewer;
         if (viewer === null) break;
-        const rawUsage = object(object(viewer).rpcs).getUsageInfo;
+        const usageLocation = locatedUsage(viewer);
+        const rawUsage = _optionalChain([usageLocation, "optionalAccess", (_) => _.value]);
+        if (rawUsage === undefined) {
+          // Errors stay scoped to the selected entry; selection and handling share the denial predicate.
+          if (deniedNullContainer(entry)) continue;
+          return invalid();
+        }
         if (rawUsage === null) {
           const errors = Array.isArray(entry.errors) ? entry.errors.map(object) : [];
-          const usageErrors = errors.filter(
-            (error) => JSON.stringify(error.path) === '["viewer","rpcs","getUsageInfo"]',
-          );
+          const expectedPath =
+            _optionalChain([usageLocation, "optionalAccess", (_2) => _2.location]) === "nested"
+              ? '["viewer","if_can_see_usage_limits","rpcs","getUsageInfo"]'
+              : '["viewer","rpcs","getUsageInfo"]';
+          const usageErrors = errors.filter((error) => JSON.stringify(error.path) === expectedPath);
           if (
             usageErrors.length === 0 ||
             !usageErrors.every((error) => [7, 16].some((code) => code === object(object(error.extensions).status).code))
@@ -116,10 +193,16 @@ defineProvider({
         if (!primary && !secondary) {
           throw ctx.fail.providerUnavailable("This Google account reports no Gemini app usage windows.");
         }
+        const planName =
+          usage.subscriptionTier === "TIER1"
+            ? "Google AI Pro"
+            : usage.subscriptionTier === "TIER2"
+              ? "Google AI Ultra"
+              : undefined;
         return {
           primary,
           secondary,
-          identity: { loginMethod: usage.subscriptionTier === "TIER1" ? "Pro" : undefined },
+          identity: { loginMethod: planName },
           dataConfidence: "exact",
         };
       }
@@ -128,7 +211,9 @@ defineProvider({
     }
     if (attempted) throw ctx.fail.authenticationExpired("Sign in again at gemini.google.com/usage.");
     if (account)
-      throw ctx.fail.missingCredential("Sign in to Gemini in the selected Chrome profile and check Chrome Safe Storage access.");
+      throw ctx.fail.missingCredential(
+        "Sign in to Gemini in the selected Chrome profile and check Chrome Safe Storage access.",
+      );
     throw ctx.fail.missingCredential(
       `Sign in at gemini.google.com/usage. Supported browsers: ${ctx.browser.supportedBrowsers}. Or paste its Cookie header.`,
     );

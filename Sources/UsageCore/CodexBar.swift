@@ -104,47 +104,71 @@ public struct CodexBar: UsageProviding {
     }
 
     static func run(_ url: URL, arguments: [String], environment: [String: String]) async throws -> Data {
+        try await runProcess(url, arguments: arguments, environment: environment).stdout
+    }
+
+    static func runProcess(
+        _ url: URL,
+        arguments: [String],
+        environment: [String: String],
+        workingDirectory: URL? = nil,
+        timeoutSeconds: TimeInterval = 18
+    ) async throws -> (stdout: Data, stderr: Data, exitCode: Int32) {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
-                let output = Pipe()
+                let stdoutPipe = Pipe()
+                let stderrPipe = Pipe()
                 let exited = DispatchSemaphore(value: 0)
                 process.executableURL = url
                 process.arguments = arguments
                 process.environment = environment
+                if let workingDirectory { process.currentDirectoryURL = workingDirectory }
                 process.standardInput = FileHandle.nullDevice
-                process.standardOutput = output
-                process.standardError = FileHandle.nullDevice
+                process.standardOutput = stdoutPipe
+                process.standardError = stderrPipe
                 process.terminationHandler = { _ in exited.signal() }
                 do { try process.run() } catch {
                     continuation.resume(throwing: UsageIssue.missingCLI)
                     return
                 }
 
-                // Drain concurrently with the deadline, keeping raw output only in memory.
-                let reader = Task.detached(priority: .utility) {
-                    var data = Data()
-                    while let chunk = try output.fileHandleForReading.read(upToCount: 8192), !chunk.isEmpty {
-                        guard data.count + chunk.count <= 1_048_576 else {
-                            try? output.fileHandleForReading.close()
-                            throw UsageIssue.invalidResponse
+                // Drain stdout and stderr concurrently with the deadline, keeping raw output only in memory.
+                func drain(_ handle: FileHandle, limit: Int) -> Task<Data, Error> {
+                    Task.detached(priority: .utility) {
+                        var data = Data()
+                        while let chunk = try handle.read(upToCount: 8192), !chunk.isEmpty {
+                            guard data.count + chunk.count <= limit else {
+                                try? handle.close()
+                                throw UsageIssue.invalidResponse
+                            }
+                            data.append(chunk)
                         }
-                        data.append(chunk)
+                        return data
                     }
-                    return data
                 }
+                let stdoutReader = drain(stdoutPipe.fileHandleForReading, limit: 1_048_576)
+                let stderrReader = drain(stderrPipe.fileHandleForReading, limit: 65_536)
 
-                guard exited.wait(timeout: .now() + 18) == .success else {
+                guard exited.wait(timeout: .now() + timeoutSeconds) == .success else {
                     process.terminate()
                     if exited.wait(timeout: .now() + 1) == .timedOut, process.isRunning {
                         kill(process.processIdentifier, SIGKILL)
                     }
+                    stdoutReader.cancel()
+                    stderrReader.cancel()
                     continuation.resume(throwing: UsageIssue.timeout)
                     return
                 }
+                let status = process.terminationStatus
                 Task.detached {
-                    do { continuation.resume(returning: try await reader.value) }
-                    catch { continuation.resume(throwing: UsageIssue.invalidResponse) }
+                    do {
+                        let out = try await stdoutReader.value
+                        let err = (try? await stderrReader.value) ?? Data()
+                        continuation.resume(returning: (out, err, status))
+                    } catch {
+                        continuation.resume(throwing: UsageIssue.invalidResponse)
+                    }
                 }
             }
         }
@@ -198,7 +222,13 @@ public struct CodexBar: UsageProviding {
         }
         guard !windows.isEmpty else { throw UsageIssue.unavailable }
         let rawPlan = usage.planObservation?.rawPlan ?? usage.identity?.loginMethod ?? usage.loginMethod
-        return UsageSnapshot(windows: windows, updated: usage.updatedAt, plan: plan(rawPlan))
+        let confidence: DataConfidence? = switch usage.dataConfidence?.lowercased() {
+        case "exact", "percentonly": .authoritative
+        case "estimated": .estimated
+        case "unknown": nil
+        default: acceptedSources != nil ? .authoritative : nil
+        }
+        return UsageSnapshot(windows: windows, updated: usage.updatedAt, plan: plan(rawPlan), confidence: confidence)
     }
 
     private static func plan(_ raw: String?) -> String? {
@@ -208,7 +238,8 @@ public struct CodexBar: UsageProviding {
         case "google ai pro", "ai pro": "Google AI Pro"
         case "free": "Free"
         case "max", "claude max": "Max"
-        case "ultra", "google ai ultra": "Ultra"
+        case "ultra": "Ultra"
+        case "google ai ultra": "Google AI Ultra"
         case "team": "Team"
         case "business": "Business"
         case "enterprise": "Enterprise"
@@ -216,15 +247,17 @@ public struct CodexBar: UsageProviding {
         }
     }
 
-    private static func issue(from message: String) -> UsageIssue {
+    static func issue(from message: String) -> UsageIssue {
         let message = message.lowercased()
         func mentions(_ terms: [String]) -> Bool { terms.contains(where: message.contains) }
         if message.contains("cannot read chrome") && message.contains("files & folders") { return .chromeProfileAccess }
         if message.contains("google requires browser verification") { return .geminiBrowserVerification }
-        if mentions(["429", "rate limit", "too many requests"]) { return .rateLimited }
-        if mentions(["timed out", "timeout"]) { return .timeout }
-        if mentions(["offline", "internet connection", "network", "could not connect", "could not find the server"]) { return .offline }
-        if mentions(["sign in", "signed out", "log in", "login", "cookie", "credential", "keychain", "401", "403", "unauthorized", "token expired"]) {
+        if mentions(["429", "rate limit", "too many requests", "resource_exhausted", "quota exceeded"]) { return .rateLimited }
+        if mentions(["timed out", "timeout", "deadline exceeded"]) { return .timeout }
+        if mentions(["offline", "internet connection", "network", "could not connect", "could not find the server",
+                     "connection refused", "no such host", "dial tcp", "tls", "unexpected eof"]) { return .offline }
+        if mentions(["sign in", "signed out", "log in", "login", "cookie", "credential", "keychain",
+                     "401", "403", "unauthorized", "unauthenticated", "token expired"]) {
             return .authentication
         }
         if mentions(["unknown option", "unknown source", "unsupported", "parse", "decod", "invalid response", "response changed", "unrecognized"]) {
@@ -255,6 +288,7 @@ private struct RawUsage: Decodable {
     let tertiary: RawWindow?
     let extraRateWindows: [Extra]?
     let updatedAt: Date
+    let dataConfidence: String?
     let planObservation: Plan?
     let identity: Identity?
     let loginMethod: String?

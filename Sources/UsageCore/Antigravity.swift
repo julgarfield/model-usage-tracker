@@ -14,9 +14,13 @@ public struct AntigravityCLI: UsageProviding {
     public init(executable: URL? = Self.locate()) { self.executable = executable }
 
     public static func locate() -> URL? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let fm = FileManager.default
+        if let override = ProcessInfo.processInfo.environment["ANTIGRAVITY_CLI_PATH"], !override.isEmpty {
+            return fm.isExecutableFile(atPath: override) ? URL(fileURLWithPath: override) : nil
+        }
+        let home = fm.homeDirectoryForCurrentUser.path
         let candidates = ["\(home)/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy", "\(home)/.antigravity/bin/agy"]
-        return candidates.first(where: FileManager.default.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }
+        return candidates.first(where: fm.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }
     }
 
     public func fetch(_ provider: Provider) async throws -> UsageSnapshot {
@@ -24,13 +28,38 @@ public struct AntigravityCLI: UsageProviding {
         guard let url = executable ?? Self.locate() else { throw UsageIssue.antigravityCLI }
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = [url.deletingLastPathComponent().path, "/usr/bin", "/bin", env["PATH"] ?? ""].joined(separator: ":")
-        let data = try await CodexBar.run(url, arguments: ["usage", "--json"], environment: env)
-        return try Self.parse(data)
+        // Prevent passive quota checks from triggering self-updates or opening a browser login window.
+        env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+        env["BROWSER"] = "/usr/bin/false"
+        let result = try await CodexBar.runProcess(
+            url,
+            arguments: ["usage", "--json"],
+            environment: env,
+            workingDirectory: FileManager.default.temporaryDirectory
+        )
+        if result.stdout.firstIndex(of: UInt8(ascii: "{")) != nil {
+            do {
+                return try Self.parse(result.stdout)
+            } catch let issue as UsageIssue where result.exitCode != 0 && issue == .invalidResponse {
+                throw Self.issue(fromStderr: result.stderr)
+            }
+        }
+        if result.exitCode != 0 || !result.stderr.isEmpty {
+            throw Self.issue(fromStderr: result.stderr)
+        }
+        throw UsageIssue.invalidResponse
+    }
+
+    static func issue(fromStderr data: Data) -> UsageIssue {
+        guard let text = String(data: data, encoding: .utf8), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .invalidResponse
+        }
+        return CodexBar.issue(from: text)
     }
 
     public static func parse(_ data: Data, now: Date = .now) throws -> UsageSnapshot {
-        struct Bucket: Decodable { let id: String?; let window: String?; let remaining_fraction: Double?; let reset_time: String? }
-        struct Group: Decodable { let name: String; let buckets: [Bucket]? }
+        struct Bucket: Decodable { let id: String?; let name: String?; let window: String?; let remaining_fraction: Double?; let reset_time: String? }
+        struct Group: Decodable { let name: String; let description: String?; let buckets: [Bucket]? }
         struct Payload: Decodable {
             struct Command: Decodable { struct DataPart: Decodable { let groups: [Group]? }; let data: DataPart? }
             let status: String?
@@ -43,21 +72,26 @@ public struct AntigravityCLI: UsageProviding {
         let iso = ISO8601DateFormatter()
         let isoFractional = ISO8601DateFormatter()
         isoFractional.formatOptions.insert(.withFractionalSeconds)
+        let geminiGroups = (payload.command?.data?.groups ?? []).filter { $0.name.lowercased().contains("gemini") }
+        let multipleGroups = geminiGroups.count > 1
         var windows: [UsageWindow] = []
-        for group in payload.command?.data?.groups ?? [] where group.name.lowercased().contains("gemini") {
+        for group in geminiGroups {
             for b in group.buckets ?? [] {
-                guard let remaining = b.remaining_fraction else { continue }
-                let (minutes, title): (Int?, String) = switch b.window {
+                guard let remaining = b.remaining_fraction, remaining.isFinite, remaining >= 0 else { continue }
+                let (minutes, baseTitle): (Int?, String) = switch b.window {
                 case "5h": (300, "5-hour")
+                case "24h", "daily": (1_440, "Daily")
                 case "weekly": (10_080, "Weekly")
-                default: (nil, b.id ?? "Quota")
+                default: (nil, b.name ?? b.id ?? "Quota")
                 }
+                let title = multipleGroups ? "\(group.name) · \(baseTitle)" : baseTitle
+                let id = multipleGroups ? "\(group.name)-\(b.id ?? baseTitle)" : (b.id ?? baseTitle)
                 let reset = b.reset_time.flatMap { iso.date(from: $0) ?? isoFractional.date(from: $0) }
-                windows.append(UsageWindow(id: b.id ?? title, title: title, used: (1 - max(0, min(1, remaining))) * 100, minutes: minutes, reset: reset))
+                windows.append(UsageWindow(id: id, title: title, used: (1 - max(0, min(1, remaining))) * 100, minutes: minutes, reset: reset))
             }
         }
         guard !windows.isEmpty else { throw UsageIssue.unavailable }
-        return UsageSnapshot(windows: windows, updated: now, plan: nil)
+        return UsageSnapshot(windows: windows, updated: now, plan: nil, confidence: .authoritative)
     }
 }
 
@@ -91,8 +125,12 @@ public struct UsageStatus: Codable, Equatable, Sendable {
         public var issue: String?
         public var lastSuccess: Date?
         public var nextAttempt: Date?
-        public init(state: String, issue: String?, lastSuccess: Date?, nextAttempt: Date?) {
-            (self.state, self.issue, self.lastSuccess, self.nextAttempt) = (state, issue, lastSuccess, nextAttempt)
+        public var source: String?
+        public var confidence: String?
+        public init(state: String, issue: String?, lastSuccess: Date?, nextAttempt: Date?,
+                    source: String? = nil, confidence: String? = nil) {
+            (self.state, self.issue, self.lastSuccess, self.nextAttempt, self.source, self.confidence) =
+                (state, issue, lastSuccess, nextAttempt, source, confidence)
         }
     }
     public var writer: Writer

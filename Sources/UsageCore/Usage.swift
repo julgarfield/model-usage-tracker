@@ -54,6 +54,16 @@ public struct Provider: RawRepresentable, Codable, Hashable, Identifiable, Senda
         default: "Follow the CodexBar setup guide for this provider, then refresh AI Usage."
         }
     }
+
+    public var sourceDescription: String {
+        switch self {
+        case .codex: "Codex"
+        case .claude: "Claude"
+        case .gemini: "Gemini app"
+        case .antigravity: "Antigravity CLI"
+        default: "CodexBar"
+        }
+    }
 }
 
 public struct ProviderOption: Codable, Identifiable, Sendable {
@@ -66,6 +76,11 @@ public struct ProviderOption: Codable, Identifiable, Sendable {
     }
 
     public static let builtIns = Provider.builtIns.map { Self(id: $0, name: $0.name) }
+}
+
+public enum DataConfidence: String, Codable, Equatable, Sendable {
+    case authoritative
+    case estimated
 }
 
 public struct UsageWindow: Codable, Equatable, Identifiable, Sendable {
@@ -85,6 +100,10 @@ public struct UsageWindow: Codable, Equatable, Identifiable, Sendable {
 
     public func percent(remaining: Bool) -> Double { remaining ? 100 - used : used }
 
+    public func isExpired(at now: Date) -> Bool {
+        reset.map { $0 <= now } ?? false
+    }
+
     public func countdown(at now: Date) -> String {
         guard let reset else { return "Reset time unavailable" }
         let seconds = reset.timeIntervalSince(now)
@@ -100,11 +119,13 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
     public let windows: [UsageWindow]
     public let updated: Date
     public let plan: String?
+    public let confidence: DataConfidence?
 
-    public init(windows: [UsageWindow], updated: Date, plan: String? = nil) {
+    public init(windows: [UsageWindow], updated: Date, plan: String? = nil, confidence: DataConfidence? = nil) {
         self.windows = windows
         self.updated = updated
         self.plan = plan
+        self.confidence = confidence
     }
 
     public var weekly: UsageWindow? {

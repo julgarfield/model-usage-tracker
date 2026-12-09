@@ -132,9 +132,53 @@ struct UsageTests {
         """
         let snapshot = try CodexBar.parse(payload(window, provider: .gemini, source: "Gemini app"), for: .gemini)
         #expect(snapshot.shortTerm?.used == 34)
+        #expect(snapshot.confidence == .authoritative)
         #expect(throws: UsageIssue.invalidResponse) {
             try CodexBar.parse(payload(window, provider: .gemini, source: "Gemini CLI"), for: .gemini)
         }
+    }
+
+    @Test func parsesGoogleAIProAndUltraAndConfidence() throws {
+        let pro = try CodexBar.parse(payload("""
+        "primary":{"usedPercent":2,"windowMinutes":300,"resetsAt":"2026-12-09T06:37:40Z"},
+        "secondary":{"usedPercent":1.580683,"windowMinutes":10080,"resetsAt":"2026-12-15T03:37:40Z"},
+        "dataConfidence":"exact",
+        "identity":{"loginMethod":"Google AI Pro"}
+        """, provider: .gemini, source: "Gemini app"), for: .gemini)
+        #expect(pro.plan == "Google AI Pro")
+        #expect(pro.confidence == .authoritative)
+        #expect(pro.shortTerm?.used == 2)
+        #expect(pro.shortTerm?.percent(remaining: true) == 98)
+        #expect(abs((pro.weekly?.used ?? 0) - 1.580683) < 0.0001)
+
+        let estimated = try CodexBar.parse(payload("""
+        "primary":{"usedPercent":10,"windowMinutes":300},
+        "dataConfidence":"estimated",
+        "loginMethod":"Google AI Ultra"
+        """, provider: .gemini, source: "Gemini app"), for: .gemini)
+        #expect(estimated.plan == "Google AI Ultra")
+        #expect(estimated.confidence == .estimated)
+    }
+
+    @Test func detectsExpiredUsageWindowsAndLoadsLegacyCache() throws {
+        let reset = Date(timeIntervalSince1970: 2_000)
+        let window = UsageWindow(id: "primary", title: "5-hour", used: 27, minutes: 300, reset: reset)
+        #expect(!window.isExpired(at: Date(timeIntervalSince1970: 1_999)))
+        #expect(window.isExpired(at: Date(timeIntervalSince1970: 2_000)))
+        #expect(window.isExpired(at: Date(timeIntervalSince1970: 2_500)))
+        #expect(!UsageWindow(id: "p", title: "5-hour", used: 0, minutes: 300, reset: nil).isExpired(at: reset))
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "legacy-usage-v1.json")
+        try Data("""
+        {"gemini":{"plan":"Pro","windows":[{"id":"primary","used":27,"title":"5-hour","reset":818401060,"minutes":300}],"updated":818396886}}
+        """.utf8).write(to: url)
+        let loaded = UsageCache(url: url).load()
+        #expect(loaded[.gemini]?.plan == "Pro")
+        #expect(loaded[.gemini]?.confidence == nil)
+        #expect(loaded[.gemini]?.shortTerm?.used == 27)
     }
 
     @Test func discoversAndFetchesAnAdditionalProviderUsingItsConfiguredSource() async throws {
@@ -167,7 +211,7 @@ struct UsageTests {
         ("Request timed out", UsageIssue.timeout),
         ("Unable to parse provider response", UsageIssue.invalidResponse),
         ("Cannot read Chrome's profile. Check Files & Folders access.", UsageIssue.chromeProfileAccess),
-        ("Google requires browser verification for Gemini usage.", UsageIssue.geminiBrowserVerification),
+        ("Google requires browser verification for Gemini usage. Open gemini.google.com/usage in your signed-in browser, then refresh.", UsageIssue.geminiBrowserVerification),
     ])
     func mapsErrorsToFixedMessages(message: String, issue: UsageIssue) {
         let raw = Data("""
