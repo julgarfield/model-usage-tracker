@@ -137,12 +137,17 @@ struct Dashboard: View {
     }
 
     private func footer(stacked: Bool) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: "clock").accessibilityHidden(true)
+        let hasStaleOrFailing = visibleProviders.contains {
+            let reading = monitor.readings[$0.id]
+            return reading?.stale == true || reading?.issue != nil
+        }
+        return HStack(spacing: 7) {
+            Image(systemName: hasStaleOrFailing ? "exclamationmark.triangle" : "clock").accessibilityHidden(true)
             if let updated = visibleProviders.compactMap({ monitor.readings[$0.id]?.snapshot?.updated }).max() {
-                Text("Last updated \(updated.formatted(.dateTime.month(.abbreviated).day().hour().minute()))")
+                let suffix = hasStaleOrFailing ? " · some readings stale" : ""
+                Text("Last updated \(updated.formatted(.dateTime.month(.abbreviated).day().hour().minute()))\(suffix)")
             } else {
-                Text("No successful update yet")
+                Text(hasStaleOrFailing ? "No successful update yet · refresh failing" : "No successful update yet")
             }
             if monitor.cacheWarning {
                 Image(systemName: "exclamationmark.triangle").help("Couldn’t save usage to the local cache.")
@@ -187,6 +192,7 @@ private struct ProviderCard: View {
         case .codex: Color(red: 16 / 255, green: 163 / 255, blue: 127 / 255)
         case .claude: Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
         case .gemini: Color(red: 66 / 255, green: 133 / 255, blue: 244 / 255)
+        case .antigravity: Color(red: 51 / 255, green: 103 / 255, blue: 214 / 255)
         default: .accentColor
         }
     }
@@ -238,11 +244,19 @@ private struct ProviderCard: View {
                 }
             }
             status
-            if let snapshot, reading?.stale == false {
-                Text("Updated \(snapshot.updated.formatted(.dateTime.hour().minute().second()))")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .help(snapshot.updated.formatted(date: .abbreviated, time: .standard))
+            if let snapshot {
+                if reading?.stale == false {
+                    let confidenceNote = snapshot.confidence == .estimated ? " · Estimated" : ""
+                    Text("Updated \(snapshot.updated.formatted(.dateTime.hour().minute().second()))\(confidenceNote)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help(snapshot.updated.formatted(date: .abbreviated, time: .standard))
+                } else {
+                    Text("Last refreshed \(snapshot.updated.formatted(.dateTime.month(.abbreviated).day().hour().minute()))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help(snapshot.updated.formatted(date: .abbreviated, time: .standard))
+                }
             }
             if provider == .gemini, reading?.stale == true, reading?.issue != nil {
                 Button(reconnectingGemini ? "Retrying Gemini…" : "Reconnect Gemini", action: reconnectGemini)
@@ -264,7 +278,8 @@ private struct ProviderCard: View {
                     .resizable().scaledToFit().frame(width: size * 0.39, height: size * 0.39)
                     .foregroundStyle(accent)
             } else {
-                Image(systemName: "chart.bar").font(.system(size: size * 0.25))
+                Image(systemName: provider == .antigravity ? "sparkles" : "chart.bar")
+                    .font(.system(size: size * 0.25))
                     .foregroundStyle(accent)
             }
         }
@@ -274,11 +289,12 @@ private struct ProviderCard: View {
 
     private func ring(_ window: UsageWindow?, diameter: CGFloat, width: CGFloat, tone: Color) -> some View {
         let fraction = (window?.percent(remaining: remaining) ?? 0) / 100
+        let staleExpired = reading?.stale == true && (window?.isExpired(at: now) ?? false)
         return ZStack {
             Circle().strokeBorder(tone.opacity(0.15), lineWidth: width)
             Circle().inset(by: width / 2)
                 .trim(from: 0, to: fraction)
-                .stroke(tone, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .stroke(tone.opacity(staleExpired ? 0.35 : 1), style: StrokeStyle(lineWidth: width, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: fraction)
         }
@@ -286,7 +302,8 @@ private struct ProviderCard: View {
     }
 
     private func metric(_ window: UsageWindow?, fallback: String, outer: Bool?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let expired = reading?.stale == true && (window?.isExpired(at: now) ?? false)
+        return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
                 if let outer {
                     Circle().strokeBorder(accent.opacity(outer ? 1 : 0.65), lineWidth: outer ? 2 : 1)
@@ -296,16 +313,22 @@ private struct ProviderCard: View {
                     .font(.caption.weight(.medium))
                 Spacer(minLength: 4)
                 if let window {
-                    let decimalPlaces = provider == .gemini ? 2 : 1
+                    let decimalPlaces = (provider == .gemini || provider == .antigravity) ? 2 : 1
                     Text((window.percent(remaining: remaining) / 100)
                         .formatted(.percent.precision(.fractionLength(0...decimalPlaces))))
                         .font(.subheadline.weight(.semibold)).monospacedDigit()
+                        .opacity(expired ? 0.55 : 1)
                 } else {
                     Text("Unavailable").font(.caption).foregroundStyle(.secondary)
                 }
             }
             if let window {
-                Text(window.countdown(at: now))
+                let resetLabel: String = if expired, let reset = window.reset {
+                    "Expired · reset \(reset.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
+                } else {
+                    window.countdown(at: now)
+                }
+                Text(resetLabel)
                     .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                     .help(window.reset?.formatted(date: .abbreviated, time: .shortened) ?? "Reset timestamp unavailable")
             }

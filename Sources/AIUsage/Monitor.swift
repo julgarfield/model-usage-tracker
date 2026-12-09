@@ -42,6 +42,7 @@ final class Monitor: ObservableObject {
     func start() {
         reschedule()
         refresh()
+        publishStatus()
         // Other apps (Flow) may ask for a refresh instead of fetching themselves.
         // Same rules as a scheduled refresh: backoff is respected.
         refreshObserver = DistributedNotificationCenter.default().addObserver(forName: Notification.Name(UsageStatus.refreshRequest), object: nil, queue: .main) { [weak self] _ in
@@ -54,8 +55,22 @@ final class Monitor: ObservableObject {
         var providers: [String: UsageStatus.ProviderStatus] = [:]
         for (provider, reading) in readings {
             let state = reading.pending ? "pending" : reading.issue != nil ? (reading.snapshot != nil ? "stale" : "failing") : (reading.stale ? "stale" : "fresh")
-            providers[provider.rawValue] = .init(state: state, issue: reading.issue.map { "\($0)" }, lastSuccess: snapshots[provider]?.updated,
-                                                 nextAttempt: backoff[provider]?.until)
+            let confidence: String
+            if let snapshot = reading.snapshot, !reading.stale {
+                confidence = snapshot.confidence?.rawValue ?? DataConfidence.authoritative.rawValue
+            } else if reading.stale {
+                confidence = "stale"
+            } else {
+                confidence = "unavailable"
+            }
+            providers[provider.rawValue] = .init(
+                state: state,
+                issue: reading.issue.map { "\($0)" },
+                lastSuccess: snapshots[provider]?.updated,
+                nextAttempt: backoff[provider]?.until,
+                source: provider.sourceDescription,
+                confidence: confidence
+            )
         }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         let status = UsageStatus(writer: .init(pid: ProcessInfo.processInfo.processIdentifier, version: version, interval: settings.interval, lastAttempt: .now),
@@ -79,6 +94,7 @@ final class Monitor: ObservableObject {
         for placement in settings.providers where placement.isVisible {
             refresh(placement.id, manual: manual)
         }
+        publishStatus()
     }
 
     func retryGeminiAfterOpeningUsagePage(onSuccess: @escaping () -> Void) {
