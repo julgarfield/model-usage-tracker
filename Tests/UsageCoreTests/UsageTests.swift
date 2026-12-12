@@ -126,6 +126,89 @@ struct UsageTests {
         #expect(snapshot.shortTerm?.reset == ISO8601DateFormatter().date(from: "2026-12-06T21:00:00Z"))
     }
 
+    @Test func prefersClaudeWebOverCLIWhenOAuthCredentialsChange() async throws {
+        let cli = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cli) }
+        try """
+        #!/bin/sh
+        case "$5" in
+          oauth)
+            echo '[{"provider":"claude","source":"oauth","error":{"message":"Claude Code credentials changed."}}]'
+            exit 1
+            ;;
+          web)
+            echo '[{"provider":"claude","source":"web","usage":{"updatedAt":"2026-12-12T05:55:41Z","primary":{"windowMinutes":300,"usedPercent":36,"resetsAt":"2026-12-12T08:10:00Z"},"secondary":{"windowMinutes":10080,"usedPercent":14,"resetsAt":"2026-12-18T16:00:00Z"},"loginMethod":"Claude Pro"}}]'
+            ;;
+          cli)
+            exit 99
+            ;;
+          *) exit 1 ;;
+        esac
+        """.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+
+        let snapshot = try await CodexBar(executable: cli).fetch(.claude)
+        let iso = ISO8601DateFormatter()
+        #expect(snapshot.shortTerm?.used == 36)
+        #expect(snapshot.shortTerm?.reset == iso.date(from: "2026-12-12T08:10:00Z"))
+        #expect(snapshot.weekly?.used == 14)
+        #expect(snapshot.weekly?.reset == iso.date(from: "2026-12-18T16:00:00Z"))
+        #expect(snapshot.plan == "Pro")
+    }
+
+    @Test func preservesWebAuthenticationIssueWhenCLIIsUnavailable() async throws {
+        let cli = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cli) }
+        try """
+        #!/bin/sh
+        case "$5" in
+          oauth)
+            echo '[{"provider":"claude","source":"oauth","error":{"message":"Claude OAuth credentials not found."}}]'
+            exit 1
+            ;;
+          web)
+            echo '[{"provider":"claude","source":"web","error":{"message":"Sign in to claude.ai."}}]'
+            exit 1
+            ;;
+          cli)
+            echo '[{"provider":"claude","source":"cli","error":{"message":"No available fetch strategy for claude."}}]'
+            exit 1
+            ;;
+          *) exit 1 ;;
+        esac
+        """.write(to: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+
+        await #expect(throws: UsageIssue.authentication) {
+            try await CodexBar(executable: cli).fetch(.claude)
+        }
+    }
+
+    @Test func parsesClaudeCLIResetDescriptionsWhenResetsAtIsAbsent() throws {
+        let iso = ISO8601DateFormatter()
+        let cliPayload = Data("""
+        [{"provider":"claude","source":"claude","usage":{
+          "updatedAt":"2026-12-12T05:55:35Z",
+          "dataConfidence":"percentOnly",
+          "loginMethod":"Pro",
+          "primary":{"usedPercent":36,"windowMinutes":300,"resetDescription":"Resets 2:10am (America/Chicago) · 2h 45m of 5h"},
+          "secondary":{"usedPercent":13,"windowMinutes":10080,"resetDescription":"Resets Dec 18 at 10am (America/Chicago) · day 1 of 7"}
+        }}]
+        """.utf8)
+        let snapshot = try CodexBar.parse(cliPayload, for: .claude)
+        #expect(snapshot.shortTerm?.reset == iso.date(from: "2026-12-12T08:10:00Z"))
+        #expect(snapshot.weekly?.reset == iso.date(from: "2026-12-18T16:00:00Z"))
+
+        let rolloverPayload = Data("""
+        [{"provider":"claude","source":"claude","usage":{
+          "updatedAt":"2026-12-28T18:00:00Z",
+          "primary":{"usedPercent":5,"windowMinutes":10080,"resetDescription":"Resets Jan 2 at 10am (America/Chicago)"}
+        }}]
+        """.utf8)
+        let rollover = try CodexBar.parse(rolloverPayload, for: .claude)
+        #expect(rollover.weekly?.reset == iso.date(from: "2027-01-02T16:00:00Z"))
+    }
+
     @Test func acceptsGeminiAppAndRejectsCLISubstitution() throws {
         let window = """
         "primary":{"usedPercent":34,"windowMinutes":300}

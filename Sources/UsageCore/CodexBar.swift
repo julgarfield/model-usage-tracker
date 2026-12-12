@@ -39,13 +39,19 @@ public struct CodexBar: UsageProviding {
         case .claude:
             do {
                 return try await Self.fetch(provider, source: "oauth", using: url)
-            } catch let issue as UsageIssue where [.authentication, .unavailable].contains(issue) {
+            } catch let oauthIssue as UsageIssue where [.authentication, .unavailable].contains(oauthIssue) {
                 do {
-                    return try await Self.fetchClaudeCode(using: url)
-                } catch let issue as UsageIssue where issue != .rateLimited && issue != .missingCLI {
-                    // Claude Code may be absent or unable to read usage. Try the browser session.
+                    return try await Self.fetch(provider, source: "web", using: url)
+                } catch let webIssue as UsageIssue where webIssue != .rateLimited && webIssue != .missingCLI {
+                    do {
+                        return try await Self.fetchClaudeCode(using: url)
+                    } catch let cliIssue as UsageIssue where cliIssue == .unavailable {
+                        // Preserve actionable sign-in or browser-access guidance over generic CLI absence.
+                        if [.authentication, .chromeProfileAccess].contains(webIssue) { throw webIssue }
+                        if oauthIssue == .authentication { throw oauthIssue }
+                        throw cliIssue
+                    }
                 }
-                return try await Self.fetch(provider, source: "web", using: url)
             }
         case .gemini:
             return try await Self.fetch(provider, source: "web", using: url)
@@ -212,11 +218,11 @@ public struct CodexBar: UsageProviding {
         ]
         let preferTitle = acceptedSources == nil
         var windows = slots.compactMap { id, raw, label, fallback in
-            raw?.normalized(id: id, label: label, fallback: fallback, preferTitle: preferTitle)
+            raw?.normalized(id: id, label: label, fallback: fallback, preferTitle: preferTitle, referenceDate: usage.updatedAt)
         }
         for (index, extra) in (usage.extraRateWindows ?? []).enumerated() where extra.usageKnown != false {
             if let window = extra.window.normalized(id: "extra-\(index)", label: extra.title, fallback: "Additional quota",
-                                                    preferTitle: true) {
+                                                    preferTitle: true, referenceDate: usage.updatedAt) {
                 windows.append(window)
             }
         }
@@ -308,9 +314,10 @@ private struct RawWindow: Decodable {
     let title: String?
     let windowMinutes: Int?
     let resetsAt: Date?
+    let resetDescription: String?
     let isSyntheticPlaceholder: Bool?
 
-    func normalized(id: String, label: String?, fallback: String, preferTitle: Bool) -> UsageWindow? {
+    func normalized(id: String, label: String?, fallback: String, preferTitle: Bool, referenceDate: Date) -> UsageWindow? {
         guard isSyntheticPlaceholder != true, let usedPercent, usedPercent.isFinite, usedPercent >= 0 else { return nil }
         let minutes = windowMinutes.flatMap { $0 > 0 ? $0 : nil }
         let title = title ?? label ?? fallback
@@ -325,6 +332,67 @@ private struct RawWindow: Decodable {
             case nil: display = title
             }
         }
-        return UsageWindow(id: id, title: String(display.prefix(64)), used: usedPercent, minutes: minutes, reset: resetsAt)
+        let reset = resetsAt ?? resetDescription.flatMap { Self.parseResetDescription($0, relativeTo: referenceDate) }
+        return UsageWindow(id: id, title: String(display.prefix(64)), used: usedPercent, minutes: minutes, reset: reset)
+    }
+
+    /// Parses CLI reset text such as "Resets 2:10am (America/Chicago) · 2h 45m of 5h" when `resetsAt` is omitted.
+    private static func parseResetDescription(_ description: String, relativeTo reference: Date) -> Date? {
+        var text = description.components(separatedBy: " · ").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if text.lowercased().hasPrefix("resets ") {
+            text = String(text.dropFirst("resets ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !text.isEmpty else { return nil }
+
+        let timeZone: TimeZone
+        if text.hasSuffix(")"), let openParen = text.lastIndex(of: "(") {
+            let tzName = String(text[text.index(after: openParen)..<text.index(before: text.endIndex)])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let resolved = TimeZone(identifier: tzName) ?? TimeZone(abbreviation: tzName) else { return nil }
+            timeZone = resolved
+            text = String(text[..<openParen]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            timeZone = .current
+        }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let ref = calendar.dateComponents([.year, .month, .day], from: reference)
+
+        func parse(_ formats: [String]) -> DateComponents? {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = timeZone
+            formatter.isLenient = false
+            for format in formats {
+                formatter.dateFormat = format
+                if let parsed = formatter.date(from: text) {
+                    return calendar.dateComponents([.month, .day, .hour, .minute], from: parsed)
+                }
+            }
+            return nil
+        }
+
+        if let mdhm = parse(["MMM d 'at' h:mma", "MMM d 'at' ha", "MMM d 'at' H:mm", "MMM d, h:mma", "MMM d, ha", "MMM d h:mma", "MMM d ha"]) {
+            let comps = DateComponents(year: ref.year, month: mdhm.month, day: mdhm.day, hour: mdhm.hour, minute: mdhm.minute)
+            guard var candidate = calendar.date(from: comps) else { return nil }
+            if candidate < reference.addingTimeInterval(-86_400) {
+                candidate = calendar.date(byAdding: .year, value: 1, to: candidate) ?? candidate
+            } else if candidate > reference.addingTimeInterval(180 * 86_400) {
+                candidate = calendar.date(byAdding: .year, value: -1, to: candidate) ?? candidate
+            }
+            return candidate
+        }
+
+        if let hm = parse(["h:mma", "ha", "H:mm"]) {
+            let comps = DateComponents(year: ref.year, month: ref.month, day: ref.day, hour: hm.hour, minute: hm.minute)
+            guard var candidate = calendar.date(from: comps) else { return nil }
+            if candidate < reference.addingTimeInterval(-60) {
+                candidate = calendar.date(byAdding: .day, value: 1, to: candidate) ?? candidate
+            }
+            return candidate
+        }
+
+        return nil
     }
 }
