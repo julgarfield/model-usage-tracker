@@ -247,7 +247,7 @@ internal sealed class Dashboard : Form
                 });
                 card.Controls.Add(new Label
                 {
-                    Text = quota.ResetsAt is { } reset ? $"Resets {reset.LocalDateTime:g}" : "Reset time unavailable",
+                    Text = quota.ResetLabel(),
                     AutoSize = true, Margin = new(3, 2, 3, 8)
                 });
             }

@@ -41,9 +41,17 @@ public sealed record Placement(ProviderOption Provider, bool Dashboard = true, b
     public bool Visible => Dashboard || Tray;
 }
 
-public sealed record Quota(string Title, double Used, DateTimeOffset? ResetsAt)
+public sealed record Quota(string Title, double Used, DateTimeOffset? ResetsAt, int? Minutes = null)
 {
     public double Percent(bool remaining) => remaining ? 100 - Used : Used;
+
+    public string ResetLabel()
+    {
+        if (ResetsAt is { } reset) return $"Resets {reset.LocalDateTime:g}";
+        if (Used == 0 && (Minutes is <= 10_080 || (Minutes is null && Title is "5-hour" or "Session" or "Daily" or "Weekly")))
+            return "Starts when used";
+        return "Reset time unavailable";
+    }
 }
 
 public sealed record Snapshot(DateTimeOffset UpdatedAt, Quota[] Quotas, string? Plan = null);
@@ -129,13 +137,13 @@ public static class UsageJson
             !double.IsFinite(used) || used < 0) return;
 
         var minutes = Value(window, "window_minutes");
+        int? duration = minutes.ValueKind == JsonValueKind.Number && minutes.TryGetInt32(out var parsed) && parsed > 0
+            ? parsed : null;
         if (string.IsNullOrWhiteSpace(title))
         {
-            title = minutes.ValueKind == JsonValueKind.Number && minutes.TryGetInt32(out var duration)
-                ? duration switch { 300 => "5-hour", 1_440 => "Daily", 10_080 => "Weekly", _ => fallback }
-                : fallback;
+            title = duration switch { 300 => "5-hour", 1_440 => "Daily", 10_080 => "Weekly", _ => fallback };
         }
-        list.Add(new(title[..Math.Min(title.Length, 80)], Math.Min(used, 100), Date(window, "resets_at")));
+        list.Add(new(title[..Math.Min(title.Length, 80)], Math.Min(used, 100), Date(window, "resets_at"), duration));
     }
 
     private static UsageIssue Error(string? kind, string text)

@@ -330,7 +330,8 @@ private struct ProviderCard: View {
                 }
                 Text(resetLabel)
                     .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
-                    .help(window.reset?.formatted(date: .abbreviated, time: .shortened) ?? "Reset timestamp unavailable")
+                    .help(window.reset?.formatted(date: .abbreviated, time: .shortened)
+                        ?? (window.startsWhenUsed ? "The reset timer starts when usage begins" : "Reset timestamp unavailable"))
             }
         }
         .padding(.horizontal, small ? 8 : 11)

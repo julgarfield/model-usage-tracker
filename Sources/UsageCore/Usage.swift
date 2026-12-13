@@ -100,12 +100,18 @@ public struct UsageWindow: Codable, Equatable, Identifiable, Sendable {
 
     public func percent(remaining: Bool) -> Double { remaining ? 100 - used : used }
 
+    public var startsWhenUsed: Bool {
+        reset == nil && used == 0 && (minutes.map { $0 <= 10_080 } ?? false)
+    }
+
     public func isExpired(at now: Date) -> Bool {
         reset.map { $0 <= now } ?? false
     }
 
     public func countdown(at now: Date) -> String {
-        guard let reset else { return "Reset time unavailable" }
+        guard let reset else {
+            return startsWhenUsed ? "Starts when used" : "Reset time unavailable"
+        }
         let seconds = reset.timeIntervalSince(now)
         guard seconds > 0 else { return "Reset due" }
         let minutes = Int(ceil(seconds / 60))

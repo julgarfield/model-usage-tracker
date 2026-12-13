@@ -27,6 +27,11 @@ var snapshot = UsageJson.Quotas(gemini, "gemini");
 Check(snapshot.Quotas.Length == 2 && snapshot.Quotas[0].Used == 0 && snapshot.Quotas[1].Used == 35.25 &&
     snapshot.Quotas[1].Percent(true) == 64.75 && snapshot.Plan == "Google AI Pro", "measured quota parsing");
 Check(snapshot.Quotas[0].ResetsAt?.Hour == 15, "provider reset time");
+Check(new Quota("5-hour", 0, null, 300).ResetLabel() == "Starts when used" &&
+    new Quota("5-hour", 18, null, 300).ResetLabel() == "Reset time unavailable" &&
+    new Quota("Monthly", 0, null, 43_200).ResetLabel() == "Reset time unavailable" &&
+    new Quota("5-hour", 0, DateTimeOffset.UnixEpoch, 300).ResetLabel().StartsWith("Resets "),
+    "quota reset labels");
 var read = new Reading(snapshot, UsageIssue.SignIn);
 Check(read.CanReconnect("gemini") && !read.CanReconnect("claude") &&
     !new Reading(snapshot, Cached: true).CanReconnect("gemini") &&

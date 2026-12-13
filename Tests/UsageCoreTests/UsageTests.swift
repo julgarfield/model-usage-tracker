@@ -323,6 +323,10 @@ struct UsageTests {
                         minutes: 300, reset: offset.map(now.addingTimeInterval)).countdown(at: now)
         }
         #expect(countdown(nil) == "Reset time unavailable")
+        #expect(UsageWindow(id: "primary", title: "5-hour", used: 0, minutes: 300, reset: nil).countdown(at: now) == "Starts when used")
+        #expect(UsageWindow(id: "secondary", title: "Weekly", used: 0, minutes: 10_080, reset: nil).countdown(at: now) == "Starts when used")
+        #expect(UsageWindow(id: "primary", title: "Monthly", used: 0, minutes: 43_200, reset: nil).countdown(at: now) == "Reset time unavailable")
+        #expect(UsageWindow(id: "primary", title: "Session", used: 0, minutes: nil, reset: nil).countdown(at: now) == "Reset time unavailable")
         #expect(countdown(0) == "Reset due")
         #expect(countdown(-60) == "Reset due")
         #expect(countdown(1) == "Resets in 1m")
